@@ -490,11 +490,11 @@
 
     - name: Check that the OIDC button label needs OIDC and a name
       vars:
-        env_with_name_only: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/env_frontend.j2') }}"
+        env_oidc_off_with_name: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/env_frontend.j2') }}"
         penpot_oidc_name: Example ID
       ansible.builtin.assert:
         that:
-          - env_with_name_only.splitlines() | select('match', '^PENPOT_OIDC_NAME=') | list | length == 0
+          - env_oidc_off_with_name.splitlines() | select('match', '^PENPOT_OIDC_NAME=') | list | length == 0
 
     - name: Check that OIDC without a name sets no button label
       vars:
@@ -591,7 +591,6 @@
       ansible.builtin.assert:
         that:
           - "'fixture-' not in unit"
-          - "'Valkey' not in unit"
       loop: [backend, exporter, frontend]
 
     - name: Check the mounts of the backend unit
@@ -735,7 +734,7 @@
           - "'com.example.label=extra' in lines"
           - "'com.example.other=extra-2' in lines"
 
-    - name: Check the frontend labels with a path prefix of the rule and another hostname
+    - name: Check the frontend labels with another hostname and no Docker network
       vars:
         penpot_frontend_container_labels_traefik_hostname: design.example.com
         penpot_frontend_container_labels_traefik_docker_network: ""

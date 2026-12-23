@@ -42,6 +42,16 @@
       - postgres_container_network in penpot_backend_container_additional_networks
       - valkey_container_network in penpot_backend_container_additional_networks
 
+- name: Check that the exporter joins the Valkey network
+  ansible.builtin.assert:
+    that:
+      - valkey_container_network in penpot_exporter_container_additional_networks
+
+- name: Check that the SSRF allowlist stays empty under the wiring
+  ansible.builtin.assert:
+    that:
+      - penpot_ssrf_allowed_hosts == []
+
 - name: Check that the frontend joins the reverse-proxy network
   ansible.builtin.assert:
     that:
@@ -55,8 +65,19 @@
     that:
       - penpot_frontend_container_labels_traefik_entrypoints == traefik_entrypoint_primary
 
+- name: Check the Traefik certificate resolver of the frontend
+  vars:
+    # Not the role default (`default`), so this passes only if with/traefik.yml is applied.
+    traefik_certResolver_primary: fixture-cert-resolver
+  ansible.builtin.assert:
+    that:
+      - penpot_frontend_container_labels_traefik_tls_certResolver == traefik_certResolver_primary
+
 - name: Check the derived keys
   ansible.builtin.assert:
     that:
       - penpot_secret_key | length == 128
+      - penpot_exporter_shared_key | length > 0
       - penpot_exporter_shared_key != penpot_secret_key
+      # The wiring derives the shared key with to_uuid.
+      - penpot_exporter_shared_key is match('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')

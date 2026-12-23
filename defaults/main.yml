@@ -207,7 +207,7 @@ penpot_backend_container_image_tag: "{{ penpot_version }}"
 # The base container network. It will be auto-created by this role if it doesn't exist already.
 penpot_backend_container_network: "{{ penpot_container_network }}"
 
-# The port number in the container
+# The port the image listens on. It must match the image and is not a setting: changing it does not change that port.
 penpot_backend_container_http_port: 6060
 penpot_backend_container_assets_path: /opt/data/assets
 
@@ -289,7 +289,7 @@ penpot_exporter_container_image_tag: "{{ penpot_version }}"
 # The base container network. It will be auto-created by this role if it doesn't exist already.
 penpot_exporter_container_network: "{{ penpot_container_network }}"
 
-# The port number in the container
+# The port the image listens on. It must match the image and is not a setting: changing it does not change that port.
 penpot_exporter_container_http_port: 6061
 # Where the exporter loads pages from. Kept inside the container network.
 penpot_exporter_internal_uri: "http://{{ penpot_frontend_identifier }}:{{ penpot_frontend_container_http_port }}"
@@ -369,8 +369,9 @@ penpot_frontend_container_image_tag: "{{ penpot_version }}"
 # The base container network. It will be auto-created by this role if it doesn't exist already.
 penpot_frontend_container_network: "{{ penpot_container_network }}"
 
-# The port number in the container
+# The port the image listens on. It must match the image and is not a setting: changing it does not change that port.
 penpot_frontend_container_http_port: 8080
+# The path the image's nginx serves assets from. It must match the image and is not a setting.
 penpot_frontend_container_assets_path: /opt/data/assets
 # Optional host port, e.g. 127.0.0.1:8080. Empty publishes nothing.
 penpot_frontend_container_http_host_bind_port: ""
