@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2023 Julian-Samuel Gebühr
+# SPDX-FileCopyrightText: 2025, 2026 Suguru Hirahara
+# SPDX-FileCopyrightText: 2026 Timur Yigit
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+---
+- name: "Check existence of Penpot systemd service — {{ item.service }}"
+  ansible.builtin.stat:
+    path: "{{ item.path }}"
+  register: penpot_service_stat
+
+- name: Uninstall Penpot systemd service
+  when: penpot_service_stat.stat.exists | bool
+  block:
+    - name: Ensure the systemd service is stopped
+      ansible.builtin.service:
+        name: "{{ item.service }}"
+        state: stopped
+        enabled: false
+        daemon_reload: true
+
+    - name: Ensure the service does not exist
+      ansible.builtin.file:
+        dest: "{{ item.path }}"
+        state: absent
