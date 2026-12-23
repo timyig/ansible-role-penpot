@@ -1,0 +1,214 @@
+# SPDX-FileCopyrightText: 2026 Timur Yigit
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+---
+# Run from the role directory with `ansible-playbook -i localhost, tests/verify.yml`.
+# This checks the computed variables only. It says nothing about whether Penpot starts.
+- name: Verify the Penpot role variables offline
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    penpot_role: "{{ playbook_dir }}/.."
+    # Fixture values standing in for the MASH wiring. All of them are fake.
+    penpot_identifier: mash-penpot
+    penpot_base_path: /mash/penpot
+    penpot_uid: 999
+    penpot_gid: 988
+    penpot_hostname: penpot.example.com
+    penpot_secret_key: fixture-secret-key
+    penpot_database_hostname: mash-postgres
+    penpot_database_username: penpot
+    penpot_database_password: fixture-database-password
+    penpot_redis_hostname: mash-valkey
+    devture_systemd_docker_base_docker_service_name: docker.service
+    devture_systemd_docker_base_host_command_docker: /usr/bin/env docker
+    devture_systemd_docker_base_container_stop_grace_time_seconds: 45
+    devture_systemd_docker_base_container_cleanup_timeout_seconds: 30
+    devture_systemd_docker_base_container_cleanup_retry_delay_seconds: 1
+    minimal_flags:
+      - disable-admin-console
+      - enable-registration
+      - enable-login-with-password
+      - disable-email-verification
+      - enable-secure-session-cookies
+      - disable-telemetry
+  tasks:
+    - name: Load the role defaults
+      ansible.builtin.include_role:
+        name: "{{ penpot_role }}"
+        public: true
+
+    - name: Check the flags of the minimal fixture
+      ansible.builtin.assert:
+        that:
+          - penpot_flags == minimal_flags
+
+    - name: Check the flags with registration and password login off
+      vars:
+        penpot_registration_enabled: false
+        penpot_login_with_password_enabled: false
+      ansible.builtin.assert:
+        that:
+          - penpot_flags == [
+              'disable-admin-console',
+              'disable-registration',
+              'disable-login-with-password',
+              'disable-email-verification',
+              'enable-secure-session-cookies',
+              'disable-telemetry']
+
+    - name: Check the flags with OIDC and without OIDC registration
+      vars:
+        penpot_oidc_enabled: true
+      ansible.builtin.assert:
+        that:
+          - penpot_flags == minimal_flags + ['enable-login-with-oidc']
+
+    - name: Check the flags with OIDC and OIDC registration
+      vars:
+        penpot_oidc_enabled: true
+        penpot_oidc_registration_enabled: true
+      ansible.builtin.assert:
+        that:
+          - penpot_flags == minimal_flags + ['enable-login-with-oidc', 'enable-oidc-registration']
+
+    - name: Check that OIDC registration alone adds nothing
+      vars:
+        penpot_oidc_registration_enabled: true
+      ansible.builtin.assert:
+        that:
+          - penpot_flags == minimal_flags
+
+    - name: Check the flags with SMTP (email verification follows SMTP)
+      vars:
+        penpot_smtp_enabled: true
+      ansible.builtin.assert:
+        that:
+          - penpot_flags == [
+              'disable-admin-console',
+              'enable-registration',
+              'enable-login-with-password',
+              'enable-email-verification',
+              'enable-secure-session-cookies',
+              'disable-telemetry',
+              'enable-smtp']
+
+    - name: Check the flags with the plain-HTTP scheme (secure cookies follow the scheme)
+      vars:
+        penpot_scheme: http
+      ansible.builtin.assert:
+        that:
+          - penpot_flags == [
+              'disable-admin-console',
+              'enable-registration',
+              'enable-login-with-password',
+              'disable-email-verification',
+              'disable-secure-session-cookies',
+              'disable-telemetry']
+          - penpot_public_uri == 'http://penpot.example.com'
+
+    - name: Check the flags with prepl and telemetry on
+      vars:
+        penpot_prepl_server_enabled: true
+        penpot_telemetry_enabled: true
+      ansible.builtin.assert:
+        that:
+          - penpot_flags == [
+              'disable-admin-console',
+              'enable-registration',
+              'enable-login-with-password',
+              'disable-email-verification',
+              'enable-secure-session-cookies',
+              'enable-telemetry',
+              'enable-prepl-server']
+
+    - name: Check that custom and auto flags arrive last, in that order
+      vars:
+        penpot_flags_auto: [enable-auto-flag]
+        penpot_flags_custom: [enable-telemetry, enable-custom-flag]
+      ansible.builtin.assert:
+        that:
+          - penpot_flags == minimal_flags + ['enable-auto-flag', 'enable-telemetry', 'enable-custom-flag']
+
+    - name: Check the public URI and the database URI
+      ansible.builtin.assert:
+        that:
+          - penpot_public_uri == 'https://penpot.example.com'
+          - penpot_database_uri == 'postgresql://mash-postgres:5432/penpot'
+
+    - name: Check the Valkey URI without a password
+      ansible.builtin.assert:
+        that:
+          - penpot_redis_uri == 'redis://mash-valkey:6379/0'
+
+    - name: Check the Valkey URI with a password that needs URL encoding
+      vars:
+        penpot_redis_password: "{{ ['fixture', '@', '/', ':', '#', ' ', '1'] | join }}"
+      ansible.builtin.assert:
+        that:
+          - penpot_redis_uri == 'redis://:fixture%40%2F%3A%23%201@mash-valkey:6379/0'
+
+    - name: Check the Valkey URI with another port and database
+      vars:
+        penpot_redis_port: 6380
+        penpot_redis_database: 3
+      ansible.builtin.assert:
+        that:
+          - penpot_redis_uri == 'redis://mash-valkey:6380/3'
+
+    - name: Check the image names
+      ansible.builtin.assert:
+        that:
+          - penpot_version == '2.20.0'
+          - penpot_backend_container_image == 'docker.io/penpotapp/backend:2.20.0'
+          - penpot_exporter_container_image == 'docker.io/penpotapp/exporter:2.20.0'
+          - penpot_frontend_container_image == 'docker.io/penpotapp/frontend:2.20.0'
+
+    - name: Check the derived paths and identifiers
+      ansible.builtin.assert:
+        that:
+          - penpot_backend_identifier == 'mash-penpot-backend'
+          - penpot_exporter_identifier == 'mash-penpot-exporter'
+          - penpot_frontend_identifier == 'mash-penpot-frontend'
+          - penpot_backend_base_path == '/mash/penpot/backend'
+          - penpot_exporter_base_path == '/mash/penpot/exporter'
+          - penpot_frontend_base_path == '/mash/penpot/frontend'
+          - penpot_assets_path == '/mash/penpot/assets'
+          - penpot_container_network == 'mash-penpot'
+          - penpot_backend_container_network == 'mash-penpot'
+          - penpot_exporter_container_network == 'mash-penpot'
+          - penpot_frontend_container_network == 'mash-penpot'
+          - penpot_backend_container_http_port == 6060
+          - penpot_exporter_container_http_port == 6061
+          - penpot_frontend_container_http_port == 8080
+
+    - name: Check the internal URIs
+      ansible.builtin.assert:
+        that:
+          - penpot_exporter_internal_uri == 'http://mash-penpot-frontend:8080'
+          - penpot_frontend_backend_uri == 'http://mash-penpot-backend:6060'
+          - penpot_frontend_exporter_uri == 'http://mash-penpot-exporter:6061'
+
+    - name: Check the systemd dependencies
+      ansible.builtin.assert:
+        that:
+          - penpot_backend_systemd_required_services_list == ['docker.service']
+          - penpot_exporter_systemd_required_services_list == ['docker.service']
+          - penpot_frontend_systemd_required_services_list
+            == ['docker.service', 'mash-penpot-backend.service', 'mash-penpot-exporter.service']
+
+    - name: Check the Traefik defaults of the frontend
+      ansible.builtin.assert:
+        that:
+          - penpot_frontend_container_labels_traefik_rule == 'Host(`penpot.example.com`)'
+          - penpot_frontend_container_labels_traefik_tls
+          - penpot_frontend_container_labels_traefik_docker_network == 'mash-penpot'
+
+    - name: Check the cleanup commands name their own container
+      ansible.builtin.assert:
+        that:
+          - "'stop -t 45 mash-penpot-backend ' in penpot_backend_container_cleanup_command"
+          - "'stop -t 45 mash-penpot-exporter ' in penpot_exporter_container_cleanup_command"
+          - "'stop -t 45 mash-penpot-frontend ' in penpot_frontend_container_cleanup_command"
