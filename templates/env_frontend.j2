@@ -1,0 +1,26 @@
+{#
+SPDX-FileCopyrightText: 2023 Julian-Samuel Gebühr
+SPDX-FileCopyrightText: 2024 Nikita Chernyi
+SPDX-FileCopyrightText: 2026 Suguru Hirahara
+SPDX-FileCopyrightText: 2026 Timur Yigit
+
+SPDX-License-Identifier: AGPL-3.0-or-later
+#}
+PENPOT_FLAGS={{ penpot_flags | join(' ') }}
+PENPOT_PUBLIC_URI={{ penpot_public_uri }}
+PENPOT_BACKEND_URI={{ penpot_frontend_backend_uri }}
+PENPOT_EXPORTER_URI={{ penpot_frontend_exporter_uri }}
+PENPOT_HTTP_SERVER_MAX_BODY_SIZE={{ penpot_http_server_max_body_size }}
+{% if penpot_oidc_enabled and penpot_oidc_name | length > 0 %}
+PENPOT_OIDC_NAME={{ penpot_oidc_name }}
+{% endif %}
+{% if penpot_frontend_http_server_worker_processes | string | length > 0 %}
+PENPOT_HTTP_SERVER_WORKER_PROCESSES={{ penpot_frontend_http_server_worker_processes }}
+{% endif %}
+{% if penpot_frontend_http_server_worker_connections | string | length > 0 %}
+PENPOT_HTTP_SERVER_WORKER_CONNECTIONS={{ penpot_frontend_http_server_worker_connections }}
+{% endif %}
+{% if not penpot_frontend_ipv6_listen_enabled %}
+PENPOT_DISABLE_IPV6_LISTEN=true
+{% endif %}
+{{ penpot_frontend_environment_variables_additional_variables }}
