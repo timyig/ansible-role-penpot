@@ -24,6 +24,8 @@
     penpot_redis_hostname: mash-valkey
     devture_systemd_docker_base_docker_service_name: docker.service
     devture_systemd_docker_base_host_command_docker: /usr/bin/env docker
+    devture_systemd_docker_base_host_command_sh: /usr/bin/env sh
+    devture_systemd_docker_base_systemd_unit_home_path: /root
     devture_systemd_docker_base_container_stop_grace_time_seconds: 45
     devture_systemd_docker_base_container_cleanup_timeout_seconds: 30
     devture_systemd_docker_base_container_cleanup_retry_delay_seconds: 1
@@ -529,6 +531,235 @@
           - "'enable-custom-flag' in flags_line"
           - "'disable-admin-console' in flags_line"
           - "'disable-telemetry' in flags_line"
+
+    # The systemd units and the frontend labels, rendered the way the install tasks render them.
+    # `unit_args` holds the trimmed lines of the unit with the trailing line continuation removed.
+    - name: Check what every unit of the minimal fixture contains
+      vars:
+        unit: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/systemd/penpot-' ~ item ~ '.service.j2') }}"
+        unit_args: '{{ unit.splitlines() | map("trim") | map("replace", " %c" | format(92), "") | list }}'
+        identifier: "{{ lookup('ansible.builtin.vars', 'penpot_' ~ item ~ '_identifier') }}"
+        base_path: "{{ lookup('ansible.builtin.vars', 'penpot_' ~ item ~ '_base_path') }}"
+      ansible.builtin.assert:
+        that:
+          - "'Description=Penpot ' ~ item ~ ' (' ~ identifier ~ ')' in unit_args"
+          - "'Requires=docker.service' in unit_args"
+          - "'After=docker.service' in unit_args"
+          - "'DefaultDependencies=no' in unit_args"
+          - unit_args | select('match', '^Wants=') | list | length == 0
+          - "'Environment=\"HOME=/root\"' in unit_args"
+          - "'--name=' ~ identifier in unit_args"
+          - "'--rm' in unit_args"
+          - "'--log-driver=none' in unit_args"
+          - "'--user=999:988' in unit_args"
+          - "'--cap-drop=ALL' in unit_args"
+          - "'--network=mash-penpot' in unit_args"
+          - "'--env-file=' ~ base_path ~ '/env' in unit_args"
+          - unit_args | select('match', '^--cap-add') | list | length == 0
+          - unit_args | select('match', '^--read-only') | list | length == 0
+          # Nothing is published by default, and the unit has no labels file except the frontend's.
+          - unit_args | select('match', '^(-p|--publish)( |=)') | list | length == 0
+          - "'ExecStart=/usr/bin/env docker start --attach ' ~ identifier in unit_args"
+          - '"ExecStop=-/usr/bin/env sh -c ''/usr/bin/env docker stop -t 45 " ~ identifier ~ " 2>/dev/null || true''" in unit_args'
+          - '"ExecStop=-/usr/bin/env sh -c ''/usr/bin/env docker rm " ~ identifier ~ " 2>/dev/null || true''" in unit_args'
+          - "'SyslogIdentifier=' ~ identifier in unit_args"
+          - "'WantedBy=multi-user.target' in unit_args"
+          - unit_args | select('match', '^ExecStartPre=.* network connect ') | list | length == 0
+          # The unit runs the image without a command of its own.
+          - "'docker.io/penpotapp/' ~ item ~ ':2.20.0' in unit_args"
+          # No secret, however it is set, appears in a unit.
+          - "'fixture-' not in unit"
+      loop: [backend, exporter, frontend]
+
+    - name: Check that no secret reaches any unit even when every secret is set
+      vars:
+        penpot_exporter_shared_key: fixture-shared-key
+        penpot_redis_password: fixture-valkey-password
+        penpot_oidc_enabled: true
+        penpot_oidc_client_id: fixture-client-id
+        penpot_oidc_client_secret: fixture-client-secret
+        penpot_oidc_base_uri: https://idp.example.com
+        penpot_smtp_enabled: true
+        penpot_smtp_host: smtp.example.com
+        penpot_smtp_default_from: penpot@example.com
+        penpot_smtp_username: fixture-smtp-user
+        penpot_smtp_password: fixture-smtp-password
+        unit: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/systemd/penpot-' ~ item ~ '.service.j2') }}"
+      ansible.builtin.assert:
+        that:
+          - "'fixture-' not in unit"
+          - "'Valkey' not in unit"
+      loop: [backend, exporter, frontend]
+
+    - name: Check the mounts of the backend unit
+      vars:
+        unit: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/systemd/penpot-backend.service.j2') }}"
+        unit_args: '{{ unit.splitlines() | map("trim") | map("replace", " %c" | format(92), "") | list }}'
+      ansible.builtin.assert:
+        that:
+          - "'--mount type=bind,src=/mash/penpot/assets,dst=/opt/data/assets' in unit_args"
+          - unit_args | select('match', '^--mount ') | list | length == 1
+          - unit_args | select('match', '^--group-add') | list | length == 0
+          - unit_args | select('match', '^--label-file') | list | length == 0
+
+    - name: Check that the exporter unit mounts nothing
+      vars:
+        unit: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/systemd/penpot-exporter.service.j2') }}"
+        unit_args: '{{ unit.splitlines() | map("trim") | map("replace", " %c" | format(92), "") | list }}'
+      ansible.builtin.assert:
+        that:
+          - unit_args | select('match', '^--mount') | list | length == 0
+          - "'/mash/penpot/assets' not in unit"
+          - unit_args | select('match', '^--group-add') | list | length == 0
+          - unit_args | select('match', '^--label-file') | list | length == 0
+
+    - name: Check the frontend unit of the minimal fixture
+      vars:
+        unit: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/systemd/penpot-frontend.service.j2') }}"
+        unit_args: '{{ unit.splitlines() | map("trim") | map("replace", " %c" | format(92), "") | list }}'
+      ansible.builtin.assert:
+        that:
+          - "'Requires=mash-penpot-backend.service' in unit_args"
+          - "'After=mash-penpot-backend.service' in unit_args"
+          - "'Requires=mash-penpot-exporter.service' in unit_args"
+          - "'After=mash-penpot-exporter.service' in unit_args"
+          - "'--group-add=0' in unit_args"
+          - "'--label-file=/mash/penpot/frontend/labels' in unit_args"
+          - "'--mount type=bind,src=/mash/penpot/assets,dst=/opt/data/assets,ro' in unit_args"
+          - unit_args | select('match', '^--mount ') | list | length == 1
+
+    - name: Check the units with a published port, extra arguments and extra systemd services
+      vars:
+        penpot_frontend_container_http_host_bind_port: 127.0.0.1:9001
+        penpot_backend_container_extra_arguments_custom: [--memory=2g, --cpus=2]
+        penpot_exporter_container_extra_arguments_custom: [--memory=1g]
+        penpot_frontend_container_extra_arguments_custom: [--memory=256m]
+        penpot_backend_systemd_required_services_list_custom: [mash-postgres.service]
+        penpot_exporter_systemd_required_services_list_custom: [mash-valkey.service]
+        penpot_frontend_systemd_required_services_list_custom: [mash-traefik.service]
+        penpot_backend_systemd_wanted_services_list_custom: [mash-valkey.service]
+        penpot_exporter_systemd_wanted_services_list_custom: [mash-postgres.service]
+        penpot_frontend_systemd_wanted_services_list_custom: [mash-valkey.service, mash-postgres.service]
+        backend: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/systemd/penpot-backend.service.j2').splitlines() | map('trim') | list }}"
+        exporter: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/systemd/penpot-exporter.service.j2').splitlines() | map('trim') | list }}"
+        frontend: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/systemd/penpot-frontend.service.j2').splitlines() | map('trim') | list }}"
+      ansible.builtin.assert:
+        that:
+          # Only the frontend can publish a port, and only when its bind port is set.
+          - "'-p 127.0.0.1:9001:8080 \\\\' in frontend"
+          - frontend | select('match', '^-p ') | list | length == 1
+          - backend | select('match', '^-p ') | list | length == 0
+          - exporter | select('match', '^-p ') | list | length == 0
+          - "'--memory=2g \\\\' in backend"
+          - "'--cpus=2 \\\\' in backend"
+          - "'--memory=1g \\\\' in exporter"
+          - "'--memory=256m \\\\' in frontend"
+          - "'--memory=1g \\\\' not in backend"
+          - "'Requires=mash-postgres.service' in backend"
+          - "'After=mash-postgres.service' in backend"
+          - "'Wants=mash-valkey.service' in backend"
+          - "'Requires=mash-valkey.service' in exporter"
+          - "'After=mash-valkey.service' in exporter"
+          - "'Wants=mash-postgres.service' in exporter"
+          - "'Requires=mash-traefik.service' in frontend"
+          - "'After=mash-traefik.service' in frontend"
+          - "'Requires=mash-penpot-backend.service' in frontend"
+          - "'Requires=mash-penpot-exporter.service' in frontend"
+          - "'Wants=mash-valkey.service' in frontend"
+          - "'Wants=mash-postgres.service' in frontend"
+          # A wanted service is not a required one.
+          - "'Requires=mash-valkey.service' not in backend"
+          - "'After=mash-valkey.service' not in backend"
+
+    - name: Check one network connect line per additional network
+      vars:
+        penpot_backend_container_additional_networks_custom: [mash-postgres, mash-valkey]
+        penpot_exporter_container_additional_networks_custom: [mash-valkey]
+        penpot_frontend_container_additional_networks_custom: [mash-traefik]
+        backend: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/systemd/penpot-backend.service.j2').splitlines() | map('trim') | list }}"
+        exporter: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/systemd/penpot-exporter.service.j2').splitlines() | map('trim') | list }}"
+        frontend: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/systemd/penpot-frontend.service.j2').splitlines() | map('trim') | list }}"
+      ansible.builtin.assert:
+        that:
+          - "'ExecStartPre=/usr/bin/env docker network connect mash-postgres mash-penpot-backend' in backend"
+          - "'ExecStartPre=/usr/bin/env docker network connect mash-valkey mash-penpot-backend' in backend"
+          - backend | select('match', '^ExecStartPre=.* network connect ') | list | length == 2
+          - "'ExecStartPre=/usr/bin/env docker network connect mash-valkey mash-penpot-exporter' in exporter"
+          - exporter | select('match', '^ExecStartPre=.* network connect ') | list | length == 1
+          - "'ExecStartPre=/usr/bin/env docker network connect mash-traefik mash-penpot-frontend' in frontend"
+          - frontend | select('match', '^ExecStartPre=.* network connect ') | list | length == 1
+
+    - name: Check the frontend labels of the minimal fixture
+      vars:
+        labels: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/labels_frontend.j2') }}"
+        lines: "{{ labels.splitlines() | select | list }}"
+      ansible.builtin.assert:
+        that:
+          - "'traefik.enable=true' in lines"
+          - "'traefik.docker.network=mash-penpot' in lines"
+          - "'traefik.http.routers.mash-penpot-frontend.rule=Host(`penpot.example.com`)' in lines"
+          - "'traefik.http.routers.mash-penpot-frontend.service=mash-penpot-frontend' in lines"
+          - "'traefik.http.routers.mash-penpot-frontend.entrypoints=web-secure' in lines"
+          - "'traefik.http.routers.mash-penpot-frontend.tls=true' in lines"
+          - "'traefik.http.routers.mash-penpot-frontend.tls.certResolver=default' in lines"
+          - "'traefik.http.services.mash-penpot-frontend.loadbalancer.server.port=8080' in lines"
+          # No priority, middleware or header label without a reason.
+          - lines | select('search', '(priority|middlewares)') | list | length == 0
+          - lines | length == 8
+
+    - name: Check the frontend labels with a priority, headers, plain HTTP and extra labels
+      vars:
+        penpot_frontend_container_labels_traefik_entrypoints: web
+        penpot_frontend_container_labels_traefik_priority: 5
+        penpot_frontend_container_labels_traefik_additional_request_headers_custom:
+          X-Example-Request: one
+        penpot_frontend_container_labels_traefik_additional_response_headers_custom:
+          X-Example-Response: two
+        penpot_frontend_container_labels_additional_labels_custom:
+          - com.example.label=extra
+          - com.example.other=extra-2
+        labels: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/labels_frontend.j2') }}"
+        lines: "{{ labels.splitlines() | select | list }}"
+      ansible.builtin.assert:
+        that:
+          - "'traefik.http.routers.mash-penpot-frontend.entrypoints=web' in lines"
+          - "'traefik.http.routers.mash-penpot-frontend.tls=false' in lines"
+          - lines | select('search', 'tls.certResolver') | list | length == 0
+          - "'traefik.http.routers.mash-penpot-frontend.priority=5' in lines"
+          - "'traefik.http.middlewares.mash-penpot-frontend-add-request-headers.headers.customrequestheaders.X-Example-Request=one' in lines"
+          - "'traefik.http.middlewares.mash-penpot-frontend-add-response-headers.headers.customresponseheaders.X-Example-Response=two' in lines"
+          - "'traefik.http.routers.mash-penpot-frontend.middlewares=mash-penpot-frontend-add-request-headers,mash-penpot-frontend-add-response-headers' in lines"
+          - "'com.example.label=extra' in lines"
+          - "'com.example.other=extra-2' in lines"
+
+    - name: Check the frontend labels with a path prefix of the rule and another hostname
+      vars:
+        penpot_frontend_container_labels_traefik_hostname: design.example.com
+        penpot_frontend_container_labels_traefik_docker_network: ""
+        labels: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/labels_frontend.j2') }}"
+        lines: "{{ labels.splitlines() | select | list }}"
+      ansible.builtin.assert:
+        that:
+          - "'traefik.http.routers.mash-penpot-frontend.rule=Host(`design.example.com`)' in lines"
+          - lines | select('match', '^traefik.docker.network=') | list | length == 0
+
+    - name: Check that disabled Traefik labels switch Traefik off and keep the extra labels
+      vars:
+        penpot_frontend_container_labels_traefik_enabled: false
+        penpot_frontend_container_labels_additional_labels_custom: [com.example.label=extra]
+        labels: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/labels_frontend.j2') }}"
+        lines: "{{ labels.splitlines() | select | list }}"
+      ansible.builtin.assert:
+        that:
+          - lines == ['com.example.label=extra']
+
+    - name: Check that disabled Traefik labels without extra labels leave no label at all
+      vars:
+        penpot_frontend_container_labels_traefik_enabled: false
+        labels: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/labels_frontend.j2') }}"
+      ansible.builtin.assert:
+        that:
+          - labels.splitlines() | select | list | length == 0
 
     - name: Accept OIDC with only a base URI
       vars:

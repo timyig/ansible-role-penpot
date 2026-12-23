@@ -1,0 +1,59 @@
+{#
+SPDX-FileCopyrightText: 2023 Julian-Samuel Gebühr
+SPDX-FileCopyrightText: 2025 Slavi Pantaleev
+SPDX-FileCopyrightText: 2025, 2026 Suguru Hirahara
+SPDX-FileCopyrightText: 2026 Timur Yigit
+
+SPDX-License-Identifier: AGPL-3.0-or-later
+#}
+
+[Unit]
+Description=Penpot frontend ({{ penpot_frontend_identifier }})
+{% for service in penpot_frontend_systemd_required_services_list %}
+Requires={{ service }}
+After={{ service }}
+{% endfor %}
+{% for service in penpot_frontend_systemd_wanted_services_list %}
+Wants={{ service }}
+{% endfor %}
+DefaultDependencies=no
+
+[Service]
+Type=simple
+Environment="HOME={{ devture_systemd_docker_base_systemd_unit_home_path }}"
+ExecStartPre={{ devture_systemd_docker_base_host_command_sh }} -c '{{ penpot_frontend_container_cleanup_command | trim | replace("\n", " ") }}'
+
+ExecStartPre={{ devture_systemd_docker_base_host_command_docker }} create \
+      --rm \
+      --name={{ penpot_frontend_identifier }} \
+      --log-driver=none \
+      --user={{ penpot_uid }}:{{ penpot_gid }} \
+      --cap-drop=ALL \
+      --group-add=0 \
+      --network={{ penpot_frontend_container_network }} \
+      {% if penpot_frontend_container_http_host_bind_port %}
+      -p {{ penpot_frontend_container_http_host_bind_port }}:{{ penpot_frontend_container_http_port }} \
+      {% endif %}
+      --env-file={{ penpot_frontend_base_path }}/env \
+      --label-file={{ penpot_frontend_base_path }}/labels \
+      --mount type=bind,src={{ penpot_assets_path }},dst={{ penpot_frontend_container_assets_path }},ro \
+      {% for arg in penpot_frontend_container_extra_arguments %}
+      {{ arg }} \
+      {% endfor %}
+      {{ penpot_frontend_container_image }}
+
+{% for network in penpot_frontend_container_additional_networks %}
+ExecStartPre={{ devture_systemd_docker_base_host_command_docker }} network connect {{ network }} {{ penpot_frontend_identifier }}
+{% endfor %}
+
+ExecStart={{ devture_systemd_docker_base_host_command_docker }} start --attach {{ penpot_frontend_identifier }}
+
+ExecStop=-{{ devture_systemd_docker_base_host_command_sh }} -c '{{ devture_systemd_docker_base_host_command_docker }} stop -t {{ penpot_frontend_container_stop_grace_time_seconds }} {{ penpot_frontend_identifier }} 2>/dev/null || true'
+ExecStop=-{{ devture_systemd_docker_base_host_command_sh }} -c '{{ devture_systemd_docker_base_host_command_docker }} rm {{ penpot_frontend_identifier }} 2>/dev/null || true'
+
+Restart=always
+RestartSec=30
+SyslogIdentifier={{ penpot_frontend_identifier }}
+
+[Install]
+WantedBy=multi-user.target
