@@ -1,0 +1,102 @@
+# SPDX-FileCopyrightText: 2023 Julian-Samuel Gebühr
+# SPDX-FileCopyrightText: 2026 Suguru Hirahara
+# SPDX-FileCopyrightText: 2026 Timur Yigit
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+---
+- name: Fail if required Penpot settings not defined
+  ansible.builtin.fail:
+    msg: >-
+      You need to define a required configuration setting (`{{ item }}`).
+  when: "lookup('vars', item, default='') | string | length == 0"
+  with_items:
+    - penpot_hostname
+    - penpot_uid
+    - penpot_gid
+    - penpot_secret_key
+    - penpot_database_hostname
+    - penpot_database_password
+    - penpot_redis_hostname
+
+- name: Fail if penpot_secret_key is the public placeholder of the upstream compose file
+  ansible.builtin.fail:
+    msg: >-
+      `penpot_secret_key` must not be the public placeholder value `change-this-insecure-key`.
+      Generate a secret, for example with `python3 -c "import secrets; print(secrets.token_urlsafe(64))"`.
+  when: penpot_secret_key == 'change-this-insecure-key'
+
+- name: Fail if penpot_path_prefix is not a slash
+  ansible.builtin.fail:
+    msg: >-
+      `penpot_path_prefix` (`{{ penpot_path_prefix }}`) must be `/`. Hosting Penpot under a subpath is not supported by this role.
+  when: penpot_path_prefix != '/'
+
+- name: Fail if penpot_flags contains a flag this role does not support
+  ansible.builtin.fail:
+    msg: >-
+      `penpot_flags` must not contain `{{ item }}`. This role runs neither the admin console nor the MCP server.
+  when: item in penpot_flags
+  with_items:
+    - enable-admin-console
+    - enable-mcp
+
+- name: Run if OIDC is enabled
+  when: penpot_oidc_enabled | bool
+  block:
+    - name: Fail if OIDC settings required for Penpot are not defined
+      ansible.builtin.fail:
+        msg: >-
+          `{{ item }}` must be set when `penpot_oidc_enabled` is true.
+      when: "lookup('vars', item, default='') | string | length == 0"
+      with_items:
+        - penpot_oidc_client_id
+        - penpot_oidc_client_secret
+
+    - name: Fail if neither the OIDC base URI nor all three OIDC endpoint URIs are defined
+      ansible.builtin.fail:
+        msg: >-
+          `penpot_oidc_base_uri` must be set, or all of `penpot_oidc_auth_uri`, `penpot_oidc_token_uri` and `penpot_oidc_user_uri`,
+          when `penpot_oidc_enabled` is true.
+      when: >-
+        penpot_oidc_base_uri | string | length == 0
+        and ([penpot_oidc_auth_uri, penpot_oidc_token_uri, penpot_oidc_user_uri] | map('string') | select('equalto', '') | list | length > 0)
+
+- name: Fail if an entry of penpot_ssrf_allowed_hosts is not a lower-case host name
+  ansible.builtin.fail:
+    msg: >-
+      The entry `{{ item.0 }}` of `penpot_ssrf_allowed_hosts` contains {{ item.1.label }}.
+      Entries must be lower-case host names, without scheme, port, slash or space.
+  when: item.0 | string is regex(item.1.pattern)
+  loop: "{{ penpot_ssrf_allowed_hosts | product(penpot_validation_ssrf_host_rules) | list }}"
+  loop_control:
+    label: "{{ item.0 }}"
+  vars:
+    penpot_validation_ssrf_host_rules:
+      - { label: upper-case letters, pattern: "[A-Z]" }
+      - { label: a scheme or port, pattern: ":" }
+      - { label: a slash, pattern: "/" }
+      - { label: a space, pattern: "\\s" }
+
+- name: Run if SMTP is enabled
+  when: penpot_smtp_enabled | bool
+  block:
+    - name: Fail if SMTP settings required for Penpot are not defined
+      ansible.builtin.fail:
+        msg: >-
+          `{{ item }}` must be set when `penpot_smtp_enabled` is true.
+      when: "lookup('vars', item, default='') | string | length == 0"
+      with_items:
+        - penpot_smtp_host
+        - penpot_smtp_default_from
+
+- name: Run if Traefik is enabled for Penpot's frontend
+  when: penpot_frontend_container_labels_traefik_enabled | bool
+  block:
+    - name: Fail if Traefik settings required for Penpot's frontend are not defined
+      ansible.builtin.fail:
+        msg: >-
+          You need to define a required configuration setting (`{{ item }}`).
+      when: "lookup('vars', item, default='') | string | length == 0"
+      with_items:
+        - penpot_frontend_container_labels_traefik_hostname

@@ -19,7 +19,7 @@
     penpot_hostname: penpot.example.com
     penpot_secret_key: fixture-secret-key
     penpot_database_hostname: mash-postgres
-    penpot_database_username: penpot
+    penpot_database_username: fixture-db-user
     penpot_database_password: fixture-database-password
     penpot_redis_hostname: mash-valkey
     devture_systemd_docker_base_docker_service_name: docker.service
@@ -38,6 +38,7 @@
     - name: Load the role defaults
       ansible.builtin.include_role:
         name: "{{ penpot_role }}"
+        tasks_from: validate_config
         public: true
 
     - name: Check the flags of the minimal fixture
@@ -137,6 +138,7 @@
         that:
           - penpot_public_uri == 'https://penpot.example.com'
           - penpot_database_uri == 'postgresql://mash-postgres:5432/penpot'
+          - "'fixture-db-user' not in penpot_database_uri"
 
     - name: Check the Valkey URI without a password
       ansible.builtin.assert:
@@ -206,9 +208,201 @@
           - penpot_frontend_container_labels_traefik_tls
           - penpot_frontend_container_labels_traefik_docker_network == 'mash-penpot'
 
+    - name: Check that TLS follows the Traefik entrypoint
+      vars:
+        penpot_frontend_container_labels_traefik_entrypoints: web
+      ansible.builtin.assert:
+        that:
+          - not penpot_frontend_container_labels_traefik_tls
+
+    - name: Check the SSRF allowlist is empty by default
+      ansible.builtin.assert:
+        that:
+          - penpot_ssrf_allowed_hosts == []
+
+    - name: Check the asset paths inside the containers
+      ansible.builtin.assert:
+        that:
+          - penpot_backend_container_assets_path == '/opt/data/assets'
+          - penpot_frontend_container_assets_path == '/opt/data/assets'
+
     - name: Check the cleanup commands name their own container
       ansible.builtin.assert:
         that:
           - "'stop -t 45 mash-penpot-backend ' in penpot_backend_container_cleanup_command"
           - "'stop -t 45 mash-penpot-exporter ' in penpot_exporter_container_cleanup_command"
           - "'stop -t 45 mash-penpot-frontend ' in penpot_frontend_container_cleanup_command"
+
+    - name: Accept OIDC with only a base URI
+      vars:
+        penpot_oidc_enabled: true
+        penpot_oidc_client_id: fixture-client-id
+        penpot_oidc_client_secret: fixture-client-secret
+        penpot_oidc_base_uri: https://idp.example.com
+      ansible.builtin.include_tasks: "{{ penpot_role }}/tasks/validate_config.yml"
+
+    - name: Accept OIDC with the three endpoint URIs and no base URI
+      vars:
+        penpot_oidc_enabled: true
+        penpot_oidc_client_id: fixture-client-id
+        penpot_oidc_client_secret: fixture-client-secret
+        penpot_oidc_auth_uri: https://idp.example.com/authorize
+        penpot_oidc_token_uri: https://idp.example.com/token
+        penpot_oidc_user_uri: https://idp.example.com/userinfo
+      ansible.builtin.include_tasks: "{{ penpot_role }}/tasks/validate_config.yml"
+
+    - name: Accept SMTP with a host and a sender address
+      vars:
+        penpot_smtp_enabled: true
+        penpot_smtp_host: smtp.example.com
+        penpot_smtp_default_from: penpot@example.com
+      ansible.builtin.include_tasks: "{{ penpot_role }}/tasks/validate_config.yml"
+
+    - name: Accept a lower-case host name in the SSRF allowlist
+      vars:
+        penpot_ssrf_allowed_hosts_custom: [idp.example.com]
+      ansible.builtin.include_tasks: "{{ penpot_role }}/tasks/validate_config.yml"
+
+    - name: "Reject the invalid fixture: empty hostname"
+      vars:
+        bad: { name: "empty hostname", expect: "required configuration setting (`penpot_hostname`)" }
+        penpot_hostname: ""
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: empty uid"
+      vars:
+        bad: { name: "empty uid", expect: "required configuration setting (`penpot_uid`)" }
+        penpot_uid: ""
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: empty gid"
+      vars:
+        bad: { name: "empty gid", expect: "required configuration setting (`penpot_gid`)" }
+        penpot_gid: ""
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: empty secret key"
+      vars:
+        bad: { name: "empty secret key", expect: "required configuration setting (`penpot_secret_key`)" }
+        penpot_secret_key: ""
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: empty database hostname"
+      vars:
+        bad: { name: "empty database hostname", expect: "required configuration setting (`penpot_database_hostname`)" }
+        penpot_database_hostname: ""
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: empty database password"
+      vars:
+        bad: { name: "empty database password", expect: "required configuration setting (`penpot_database_password`)" }
+        penpot_database_password: ""
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: empty Valkey hostname"
+      vars:
+        bad: { name: "empty Valkey hostname", expect: "required configuration setting (`penpot_redis_hostname`)" }
+        penpot_redis_hostname: ""
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: placeholder secret key"
+      vars:
+        bad: { name: "placeholder secret key", expect: "must not be the public placeholder" }
+        penpot_secret_key: "change-this-insecure-key"
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: path prefix other than slash"
+      vars:
+        bad: { name: "path prefix other than slash", expect: "`penpot_path_prefix` (`/penpot`) must be `/`" }
+        penpot_path_prefix: "/penpot"
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: admin console flag"
+      vars:
+        bad: { name: "admin console flag", expect: "must not contain `enable-admin-console`" }
+        penpot_flags_custom: ["enable-admin-console"]
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: MCP flag"
+      vars:
+        bad: { name: "MCP flag", expect: "must not contain `enable-mcp`" }
+        penpot_flags_custom: ["enable-mcp"]
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: OIDC without client ID"
+      vars:
+        bad: { name: "OIDC without client ID", expect: "`penpot_oidc_client_id` must be set" }
+        penpot_oidc_enabled: true
+        penpot_oidc_client_secret: "fixture-client-secret"
+        penpot_oidc_base_uri: "https://idp.example.com"
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: OIDC without client secret"
+      vars:
+        bad: { name: "OIDC without client secret", expect: "`penpot_oidc_client_secret` must be set" }
+        penpot_oidc_enabled: true
+        penpot_oidc_client_id: "fixture-client-id"
+        penpot_oidc_base_uri: "https://idp.example.com"
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: OIDC without base URI and endpoint URIs"
+      vars:
+        bad: { name: "OIDC without base URI and endpoint URIs", expect: "`penpot_oidc_base_uri` must be set, or all of" }
+        penpot_oidc_enabled: true
+        penpot_oidc_client_id: "fixture-client-id"
+        penpot_oidc_client_secret: "fixture-client-secret"
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: OIDC with only some endpoint URIs"
+      vars:
+        bad: { name: "OIDC with only some endpoint URIs", expect: "`penpot_oidc_base_uri` must be set, or all of" }
+        penpot_oidc_enabled: true
+        penpot_oidc_client_id: "fixture-client-id"
+        penpot_oidc_client_secret: "fixture-client-secret"
+        penpot_oidc_auth_uri: "https://idp.example.com/authorize"
+        penpot_oidc_token_uri: "https://idp.example.com/token"
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: SSRF host with upper-case letters"
+      vars:
+        bad: { name: "SSRF host with upper-case letters", expect: "contains upper-case letters" }
+        penpot_ssrf_allowed_hosts_custom: ["Idp.example.com"]
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: SSRF host with a scheme"
+      vars:
+        bad: { name: "SSRF host with a scheme", expect: "contains a scheme or port" }
+        penpot_ssrf_allowed_hosts_custom: ["https:idp.example.com"]
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: SSRF host with a slash"
+      vars:
+        bad: { name: "SSRF host with a slash", expect: "contains a slash" }
+        penpot_ssrf_allowed_hosts_custom: ["idp.example.com/path"]
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: SSRF host with a space"
+      vars:
+        bad: { name: "SSRF host with a space", expect: "contains a space" }
+        penpot_ssrf_allowed_hosts_custom: ["idp.example.com other.example.com"]
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: SMTP without host"
+      vars:
+        bad: { name: "SMTP without host", expect: "`penpot_smtp_host` must be set" }
+        penpot_smtp_enabled: true
+        penpot_smtp_default_from: "penpot@example.com"
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: SMTP without sender address"
+      vars:
+        bad: { name: "SMTP without sender address", expect: "`penpot_smtp_default_from` must be set" }
+        penpot_smtp_enabled: true
+        penpot_smtp_host: "smtp.example.com"
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: Traefik labels without hostname"
+      vars:
+        bad: { name: "Traefik labels without hostname", expect: "required configuration setting (`penpot_frontend_container_labels_traefik_hostname`)" }
+        penpot_frontend_container_labels_traefik_hostname: ""
+      ansible.builtin.include_tasks: reject.yml
