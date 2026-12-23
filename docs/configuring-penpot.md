@@ -122,7 +122,7 @@ penpot_database_username: penpot
 penpot_database_password: YOUR_DATABASE_PASSWORD_HERE
 ```
 
-Make sure the backend container can reach the server. If it runs as a container on the same host, connect the backend to its network with `penpot_backend_container_additional_networks_custom` and make the backend start after it with `penpot_backend_systemd_required_services_list_custom`, in the same way as for Valkey below. Penpot's migrations create their own tables and do not need a PostgreSQL extension.
+Make sure the backend container can reach the server. If it runs as a container on the same host, connect the backend to its network with `penpot_backend_container_additional_networks_custom` and make the backend start after it with `penpot_backend_systemd_required_services_list_custom`, in the same way as for Valkey below. The migrations of Penpot 2.20 create their own tables and need no PostgreSQL extension.
 
 ### Configure Valkey
 
@@ -384,7 +384,7 @@ Before each version change:
 
 1. Take a database dump and a copy of the assets directory.
 2. Read the release notes of the target version.
-3. Move one minor version at a time (for example from 2.18 to 2.19 and then 2.20), as upstream advises, and not several at once.
+3. Move one minor version at a time (for example from 2.18 to 2.19 and then 2.20), and not several at once. Upstream strongly recommends small increments rather than updating between two distant versions; one minor version at a time is this role's advice.
 
 The version is set with `penpot_version` (default `2.20.0`), which all three images follow. If you use the MASH playbook, update the playbook and the role as usual, which changes the default. To pin a version, set `penpot_version` in your `vars.yml` file. Then run the installation command again.
 
