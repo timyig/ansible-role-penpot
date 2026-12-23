@@ -210,12 +210,14 @@ penpot_oidc_enabled: true
 penpot_oidc_name: Pocket ID
 penpot_oidc_client_id: YOUR_CLIENT_ID_HERE
 penpot_oidc_client_secret: YOUR_CLIENT_SECRET_HERE
-penpot_oidc_base_uri: https://id.example.com
+penpot_oidc_base_uri: https://id.example.com/
 ```
 
 `penpot_oidc_name` is optional. It is the label of the login button.
 
-The role requires the client ID and secret, and requires either `penpot_oidc_base_uri` or all three of `penpot_oidc_auth_uri`, `penpot_oidc_token_uri` and `penpot_oidc_user_uri`. With the base URI, the backend discovers the endpoints from the provider's `/.well-known/openid-configuration` document when it starts. **If discovery fails at that moment (the provider is down or unreachable), the backend only logs "unable to initialize auth provider" and OIDC stays off until the backend is restarted.** Setting the endpoint URIs skips discovery, so Penpot starts with OIDC no matter whether the provider is reachable:
+The role requires the client ID, the client secret and `penpot_oidc_base_uri`. Penpot 2.20.0 does not set up the provider without a base URI, even when all endpoint URIs are given. The base URI is your provider's issuer URL, and it must end with a slash (`/`): Penpot resolves `.well-known/openid-configuration` relative to it, so an issuer with a path, such as `https://id.example.com/realms/example/`, loses its last segment without the slash. The role rejects a base URI without a trailing slash.
+
+With the base URI alone, the backend discovers the endpoints from the provider's `.well-known/openid-configuration` document when it starts. **If discovery fails at that moment (the provider is down or unreachable), the backend only logs "unable to initialize auth provider" and OIDC stays off until the backend is restarted.** Setting all three of `penpot_oidc_auth_uri`, `penpot_oidc_token_uri` and `penpot_oidc_user_uri` in addition to the base URI skips discovery, so Penpot starts with OIDC no matter whether the provider is reachable:
 
 ```yaml
 penpot_oidc_auth_uri: https://id.example.com/authorize
@@ -224,7 +226,7 @@ penpot_oidc_user_uri: https://id.example.com/api/oidc/userinfo
 penpot_oidc_jwks_uri: https://id.example.com/.well-known/jwks.json
 ```
 
-The role passes `PENPOT_OIDC_BASE_URI` to the backend only when `penpot_oidc_base_uri` is set, and passes each endpoint only when it is set. Take the actual endpoint URLs from your provider's discovery document.
+The role always passes `PENPOT_OIDC_BASE_URI` to the backend when OIDC is enabled, and passes each endpoint only when it is set. Take the actual endpoint URLs from your provider's discovery document.
 
 Set `penpot_oidc_registration_enabled: true` (it adds the `enable-oidc-registration` flag) to let new users register through OIDC. If you want OIDC to be the only way to log in, also set `penpot_login_with_password_enabled: false`, and consider setting `penpot_registration_enabled: false`.
 

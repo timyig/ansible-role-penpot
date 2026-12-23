@@ -24,9 +24,7 @@ PENPOT_TELEMETRY_ENABLED={{ penpot_telemetry_enabled | to_json }}
 {% if penpot_oidc_enabled %}
 PENPOT_OIDC_CLIENT_ID={{ penpot_oidc_client_id }}
 PENPOT_OIDC_CLIENT_SECRET={{ penpot_oidc_client_secret }}
-{% if penpot_oidc_base_uri | length > 0 %}
 PENPOT_OIDC_BASE_URI={{ penpot_oidc_base_uri }}
-{% endif %}
 {% if penpot_oidc_auth_uri | length > 0 %}
 PENPOT_OIDC_AUTH_URI={{ penpot_oidc_auth_uri }}
 {% endif %}

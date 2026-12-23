@@ -308,23 +308,24 @@
         penpot_oidc_enabled: true
         penpot_oidc_client_id: fixture-client-id
         penpot_oidc_client_secret: fixture-client-secret
-        penpot_oidc_base_uri: https://idp.example.com
+        penpot_oidc_base_uri: https://idp.example.com/
         env: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/env_backend.j2') }}"
         lines: "{{ env.splitlines() }}"
       ansible.builtin.assert:
         that:
           - "'PENPOT_OIDC_CLIENT_ID=fixture-client-id' in lines"
           - "'PENPOT_OIDC_CLIENT_SECRET=fixture-client-secret' in lines"
-          - "'PENPOT_OIDC_BASE_URI=https://idp.example.com' in lines"
+          - "'PENPOT_OIDC_BASE_URI=https://idp.example.com/' in lines"
           - "'PENPOT_FLAGS=' ~ (minimal_flags | join(' ')) ~ ' enable-login-with-oidc' in lines"
           # Each optional setting is absent when it is not set.
           - lines | select('match', '^PENPOT_OIDC_(AUTH_URI|TOKEN_URI|USER_URI|JWKS_URI|SCOPES|NAME)=') | list | length == 0
 
-    - name: Check the backend env file with OIDC, the endpoint URIs, the scopes and no base URI
+    - name: Check the backend env file with OIDC, a base URI, the endpoint URIs and the scopes
       vars:
         penpot_oidc_enabled: true
         penpot_oidc_client_id: fixture-client-id
         penpot_oidc_client_secret: fixture-client-secret
+        penpot_oidc_base_uri: https://idp.example.com/realms/example/
         penpot_oidc_auth_uri: https://idp.example.com/authorize
         penpot_oidc_token_uri: https://idp.example.com/token
         penpot_oidc_user_uri: https://idp.example.com/userinfo
@@ -339,13 +340,15 @@
           - "'PENPOT_OIDC_USER_URI=https://idp.example.com/userinfo' in lines"
           - "'PENPOT_OIDC_JWKS_URI=https://idp.example.com/jwks' in lines"
           - "'PENPOT_OIDC_SCOPES=openid profile email groups' in lines"
-          - lines | select('match', '^PENPOT_OIDC_BASE_URI=') | list | length == 0
+          # The endpoint URIs are additions: the base URI is passed with them.
+          - "'PENPOT_OIDC_BASE_URI=https://idp.example.com/realms/example/' in lines"
+          - lines | select('match', '^PENPOT_OIDC_BASE_URI=') | list | length == 1
 
     - name: Check that the OIDC settings stay out of the backend env file when OIDC is off
       vars:
         penpot_oidc_client_id: fixture-client-id
         penpot_oidc_client_secret: fixture-client-secret
-        penpot_oidc_base_uri: https://idp.example.com
+        penpot_oidc_base_uri: https://idp.example.com/
         penpot_oidc_name: Example ID
         penpot_oidc_scopes: [openid]
         env: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/env_backend.j2') }}"
@@ -464,7 +467,7 @@
         penpot_oidc_enabled: true
         penpot_oidc_client_id: fixture-client-id
         penpot_oidc_client_secret: fixture-client-secret
-        penpot_oidc_base_uri: https://idp.example.com
+        penpot_oidc_base_uri: https://idp.example.com/
         penpot_oidc_name: Example ID
         penpot_smtp_enabled: true
         penpot_smtp_host: smtp.example.com
@@ -578,7 +581,7 @@
         penpot_oidc_enabled: true
         penpot_oidc_client_id: fixture-client-id
         penpot_oidc_client_secret: fixture-client-secret
-        penpot_oidc_base_uri: https://idp.example.com
+        penpot_oidc_base_uri: https://idp.example.com/
         penpot_smtp_enabled: true
         penpot_smtp_host: smtp.example.com
         penpot_smtp_default_from: penpot@example.com
@@ -766,14 +769,15 @@
         penpot_oidc_enabled: true
         penpot_oidc_client_id: fixture-client-id
         penpot_oidc_client_secret: fixture-client-secret
-        penpot_oidc_base_uri: https://idp.example.com
+        penpot_oidc_base_uri: https://idp.example.com/
       ansible.builtin.include_tasks: "{{ penpot_role }}/tasks/validate_config.yml"
 
-    - name: Accept OIDC with the three endpoint URIs and no base URI
+    - name: Accept OIDC with a base URI and the three endpoint URIs
       vars:
         penpot_oidc_enabled: true
         penpot_oidc_client_id: fixture-client-id
         penpot_oidc_client_secret: fixture-client-secret
+        penpot_oidc_base_uri: https://idp.example.com/realms/example/
         penpot_oidc_auth_uri: https://idp.example.com/authorize
         penpot_oidc_token_uri: https://idp.example.com/token
         penpot_oidc_user_uri: https://idp.example.com/userinfo
@@ -862,7 +866,7 @@
         bad: { name: "OIDC without client ID", expect: "`penpot_oidc_client_id` must be set" }
         penpot_oidc_enabled: true
         penpot_oidc_client_secret: "fixture-client-secret"
-        penpot_oidc_base_uri: "https://idp.example.com"
+        penpot_oidc_base_uri: "https://idp.example.com/"
       ansible.builtin.include_tasks: reject.yml
 
     - name: "Reject the invalid fixture: OIDC without client secret"
@@ -870,25 +874,35 @@
         bad: { name: "OIDC without client secret", expect: "`penpot_oidc_client_secret` must be set" }
         penpot_oidc_enabled: true
         penpot_oidc_client_id: "fixture-client-id"
-        penpot_oidc_base_uri: "https://idp.example.com"
+        penpot_oidc_base_uri: "https://idp.example.com/"
       ansible.builtin.include_tasks: reject.yml
 
-    - name: "Reject the invalid fixture: OIDC without base URI and endpoint URIs"
+    - name: "Reject the invalid fixture: OIDC without base URI"
       vars:
-        bad: { name: "OIDC without base URI and endpoint URIs", expect: "`penpot_oidc_base_uri` must be set, or all of" }
+        bad: { name: "OIDC without base URI", expect: "`penpot_oidc_base_uri` must be set when" }
         penpot_oidc_enabled: true
         penpot_oidc_client_id: "fixture-client-id"
         penpot_oidc_client_secret: "fixture-client-secret"
       ansible.builtin.include_tasks: reject.yml
 
-    - name: "Reject the invalid fixture: OIDC with only some endpoint URIs"
+    - name: "Reject the invalid fixture: OIDC with the three endpoint URIs and no base URI"
       vars:
-        bad: { name: "OIDC with only some endpoint URIs", expect: "`penpot_oidc_base_uri` must be set, or all of" }
+        bad: { name: "OIDC with the three endpoint URIs and no base URI", expect: "`penpot_oidc_base_uri` must be set when" }
         penpot_oidc_enabled: true
         penpot_oidc_client_id: "fixture-client-id"
         penpot_oidc_client_secret: "fixture-client-secret"
         penpot_oidc_auth_uri: "https://idp.example.com/authorize"
         penpot_oidc_token_uri: "https://idp.example.com/token"
+        penpot_oidc_user_uri: "https://idp.example.com/userinfo"
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: OIDC base URI without a trailing slash"
+      vars:
+        bad: { name: "OIDC base URI without a trailing slash", expect: "`penpot_oidc_base_uri` (`https://idp.example.com/realms/example`) must end with `/`" }
+        penpot_oidc_enabled: true
+        penpot_oidc_client_id: "fixture-client-id"
+        penpot_oidc_client_secret: "fixture-client-secret"
+        penpot_oidc_base_uri: "https://idp.example.com/realms/example"
       ansible.builtin.include_tasks: reject.yml
 
     - name: "Reject the invalid fixture: SSRF host with upper-case letters"

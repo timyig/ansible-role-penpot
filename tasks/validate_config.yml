@@ -50,17 +50,16 @@
           `{{ item }}` must be set when `penpot_oidc_enabled` is true.
       when: "lookup('vars', item, default='') | string | length == 0"
       with_items:
+        - penpot_oidc_base_uri
         - penpot_oidc_client_id
         - penpot_oidc_client_secret
 
-    - name: Fail if neither the OIDC base URI nor all three OIDC endpoint URIs are defined
+    - name: Fail if the OIDC base URI does not end with a slash
       ansible.builtin.fail:
         msg: >-
-          `penpot_oidc_base_uri` must be set, or all of `penpot_oidc_auth_uri`, `penpot_oidc_token_uri` and `penpot_oidc_user_uri`,
-          when `penpot_oidc_enabled` is true.
-      when: >-
-        penpot_oidc_base_uri | string | length == 0
-        and ([penpot_oidc_auth_uri, penpot_oidc_token_uri, penpot_oidc_user_uri] | map('string') | select('equalto', '') | list | length > 0)
+          `penpot_oidc_base_uri` (`{{ penpot_oidc_base_uri }}`) must end with `/`.
+          Penpot resolves the discovery document relative to this URI, and a path without a trailing slash loses its last segment.
+      when: not (penpot_oidc_base_uri | string).endswith('/')
 
 - name: Fail if an entry of penpot_ssrf_allowed_hosts is not a lower-case host name
   ansible.builtin.fail:

@@ -147,11 +147,11 @@ penpot_oidc_enabled: false
 penpot_oidc_registration_enabled: false
 # Label of the sign-in button (frontend). Empty keeps Penpot's default.
 penpot_oidc_name: ""
-# Write it with a trailing slash; discovery appends `.well-known/openid-configuration`.
+# Required with OIDC, and must end with a slash: discovery resolves `.well-known/openid-configuration` relative to it.
 penpot_oidc_base_uri: ""
 penpot_oidc_client_id: ""
 penpot_oidc_client_secret: ""
-# Optional. Setting auth, token and user URIs skips discovery at backend start.
+# Optional, in addition to the base URI, which stays required. With auth, token and user URIs all set, Penpot skips discovery at backend start.
 penpot_oidc_auth_uri: ""
 penpot_oidc_token_uri: ""
 penpot_oidc_user_uri: ""
