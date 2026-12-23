@@ -92,6 +92,7 @@ penpot_flags_auto: []
 penpot_flags_custom: []
 
 penpot_http_server_max_body_size: 367001600
+# Kept for parity with upstream's compose file. The Penpot 2.20.0 backend does not read it.
 penpot_http_server_max_multipart_body_size: 367001600
 
 ########################################################################

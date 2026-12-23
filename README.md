@@ -42,7 +42,7 @@ just prek-install-git-pre-commit-hook
 
 ### Releases
 
-Tags are created on the GitHub workflow by [`.github/workflows/autotag.yml`](.github/workflows/autotag.yml), which asks [`bin/compute-next-tag.sh`](bin/compute-next-tag.sh) what the commit on `main` should be released as. A commit that only touches documentation, tests or CI is not released.
+Tags are created on the GitHub workflow by [`.github/workflows/autotag.yml`](.github/workflows/autotag.yml), which runs on every push to `main` and asks [`bin/compute-next-tag.sh`](bin/compute-next-tag.sh) what the commit should be released as. The script reads `penpot_version` from `defaults/main.yml`. While no tag `v<version>-<n>` exists for that version, it answers `v<version>-0` whatever the commit touches, so the first commit pushed to `main` for a version, including the very first one of the repository, is released. Once such a tag exists, it answers the next number only if something under `defaults/`, `meta/`, `tasks/` or `templates/` has changed since the highest tag of that version, and nothing otherwise: a commit that only touches documentation, tests or CI is then not released.
 
 [`bin/test-compute-next-tag.sh`](bin/test-compute-next-tag.sh) exercises that script against throwaway repositories, and runs as a prek hook.
 

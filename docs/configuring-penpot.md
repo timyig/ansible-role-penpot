@@ -187,6 +187,8 @@ valkey_process_extra_arguments_custom:
   - "--maxmemory-policy volatile-lfu"
 ```
 
+On a shared Valkey instance these arguments apply to every service that uses it, and the eviction policy can remove their keys as well as Penpot's, so set them only if that suits all of those services, or use a dedicated instance.
+
 Passing the limit this way, and Penpot's behavior with it, have not been verified yet.
 
 #### Using a password-protected or non-default Valkey
@@ -331,8 +333,7 @@ Upstream variables tune them: `PENPOT_CSP_MODE`, `PENPOT_CSP_POLICY`, `PENPOT_CS
 
 ```yaml
 penpot_frontend_environment_variables_additional_variables: |
-  PENPOT_CSP_MODE=enforce
-  PENPOT_HSTS_VALUE=max-age=63072000; includeSubDomains
+  PENPOT_HSTS_VALUE=max-age=63072000
 ```
 
 See the "Security headers" section of Penpot's configuration guide for details. If you also set headers in Traefik, they are added to the ones above. Headers set in both places can conflict, for example two `Content-Security-Policy` headers make the browser apply both. To add headers at Traefik, use the `_custom` dictionaries `penpot_frontend_container_labels_traefik_additional_response_headers_custom` and `penpot_frontend_container_labels_traefik_additional_request_headers_custom`.
@@ -348,7 +349,7 @@ Take a look at:
 
 Do not use the additional-variables hooks for settings the role already sets: `PENPOT_FLAGS`, `PENPOT_PUBLIC_URI`, `PENPOT_SECRET_KEY`, `PENPOT_EXPORTER_SHARED_KEY`, the database and Valkey connection, the object storage backend and directory, the OIDC and SMTP settings, `PENPOT_SSRF_ALLOWED_HOSTS`, `PENPOT_BACKEND_URI` and `PENPOT_EXPORTER_URI`. Use the role's variables for them.
 
-Refer to [the configuration guide](https://help.penpot.app/technical-guide/configuration/) of Penpot for the complete list of its options, including S3 storage for assets. `penpot_http_server_max_body_size` and `penpot_http_server_max_multipart_body_size` (both 350 MiB by default) set the upload limits.
+Refer to [the configuration guide](https://help.penpot.app/technical-guide/configuration/) of Penpot for the complete list of its options, including S3 storage for assets. `penpot_http_server_max_body_size` (350 MiB by default) sets the upload limit of the backend and of the frontend's nginx. `penpot_http_server_max_multipart_body_size` (also 350 MiB) is passed to the backend only for parity with upstream's compose file: the Penpot 2.20.0 backend does not read it.
 
 ## Installing
 
