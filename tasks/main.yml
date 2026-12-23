@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2023 Julian-Samuel Gebühr
+# SPDX-FileCopyrightText: 2023 Slavi Pantaleev
+# SPDX-FileCopyrightText: 2026 Timur Yigit
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+---
+- name: Perform Penpot installation tasks
+  when: penpot_enabled | bool
+  tags:
+    - setup-all
+    - setup-penpot
+    - install-all
+    - install-penpot
+  block:
+    - name: Validate Penpot configuration
+      ansible.builtin.include_tasks: "{{ role_path }}/tasks/validate_config.yml"
+    - name: Install Penpot
+      ansible.builtin.include_tasks: "{{ role_path }}/tasks/install.yml"
+
+- name: Perform Penpot uninstallation tasks
+  when: not penpot_enabled | bool
+  tags:
+    - setup-all
+    - setup-penpot
+  block:
+    - name: Uninstall Penpot
+      ansible.builtin.include_tasks: "{{ role_path }}/tasks/uninstall.yml"

@@ -1,0 +1,102 @@
+# SPDX-FileCopyrightText: 2023 Julian-Samuel Gebühr
+# SPDX-FileCopyrightText: 2023 MASH project contributors
+# SPDX-FileCopyrightText: 2025 Slavi Pantaleev
+# SPDX-FileCopyrightText: 2025, 2026 Suguru Hirahara
+# SPDX-FileCopyrightText: 2026 Timur Yigit
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+---
+- name: Ensure Penpot paths exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0700"
+    owner: "{{ penpot_uid }}"
+    group: "{{ penpot_gid }}"
+  with_items:
+    - "{{ penpot_base_path }}"
+    - "{{ penpot_backend_base_path }}"
+    - "{{ penpot_exporter_base_path }}"
+    - "{{ penpot_frontend_base_path }}"
+    - "{{ penpot_assets_path }}"
+
+- name: Ensure Penpot support files installed
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    mode: "0640"
+    owner: "{{ penpot_uid }}"
+    group: "{{ penpot_gid }}"
+  with_items:
+    - { src: "{{ role_path }}/templates/env_backend.j2", dest: "{{ penpot_backend_base_path }}/env" }
+    - { src: "{{ role_path }}/templates/env_exporter.j2", dest: "{{ penpot_exporter_base_path }}/env" }
+    - { src: "{{ role_path }}/templates/env_frontend.j2", dest: "{{ penpot_frontend_base_path }}/env" }
+    - { src: "{{ role_path }}/templates/labels_frontend.j2", dest: "{{ penpot_frontend_base_path }}/labels" }
+  register: penpot_support_files_result
+
+- name: Ensure Penpot container images are pulled
+  community.docker.docker_image_pull:
+    name: "{{ item }}"
+    pull: always
+  with_items:
+    - "{{ penpot_backend_container_image }}"
+    - "{{ penpot_exporter_container_image }}"
+    - "{{ penpot_frontend_container_image }}"
+  register: penpot_container_images_pull_result
+  retries: "{{ devture_playbook_help_container_retries_count }}"
+  delay: "{{ devture_playbook_help_container_retries_delay }}"
+  until: penpot_container_images_pull_result is not failed
+
+- name: Run if 'host' network is not specified to be used
+  when: penpot_container_network != 'host'
+  block:
+    - name: Ensure Penpot container network is created via community.docker.docker_network
+      when: devture_systemd_docker_base_container_network_creation_method == 'ansible-module'
+      community.docker.docker_network:
+        enable_ipv6: "{{ devture_systemd_docker_base_ipv6_enabled }}"
+        name: "{{ penpot_container_network }}"
+        driver: bridge
+        driver_options: "{{ devture_systemd_docker_base_container_networks_driver_options }}"
+      register: penpot_network_creation_result_ansible_module
+
+    - name: Ensure Penpot container network is created via ansible.builtin.command
+      when: devture_systemd_docker_base_container_network_creation_method == 'command'
+      ansible.builtin.command:
+        cmd: >-
+          {{ devture_systemd_docker_base_host_command_docker }} network create
+          {% if devture_systemd_docker_base_ipv6_enabled %}--ipv6{% endif %}
+          {{ devture_systemd_docker_base_container_networks_driver_options_string }}
+          {{ penpot_container_network }}
+      register: penpot_network_creation_result_command
+      changed_when: penpot_network_creation_result_command.rc == 0
+      failed_when: penpot_network_creation_result_command.rc != 0 and 'already exists' not in penpot_network_creation_result_command.stderr
+
+- name: Ensure Penpot systemd services are present
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    mode: "0644"
+  with_items:
+    - src: "{{ role_path }}/templates/systemd/penpot-backend.service.j2"
+      dest: "{{ devture_systemd_docker_base_systemd_path }}/{{ penpot_backend_identifier }}.service"
+    - src: "{{ role_path }}/templates/systemd/penpot-exporter.service.j2"
+      dest: "{{ devture_systemd_docker_base_systemd_path }}/{{ penpot_exporter_identifier }}.service"
+    - src: "{{ role_path }}/templates/systemd/penpot-frontend.service.j2"
+      dest: "{{ devture_systemd_docker_base_systemd_path }}/{{ penpot_frontend_identifier }}.service"
+  register: penpot_systemd_services_result
+
+- name: Determine whether the Penpot containers are stale
+  ansible.builtin.include_tasks: "{{ role_path }}/tasks/util/determine_container_staleness.yml"
+
+- name: Determine whether Penpot needs a restart
+  ansible.builtin.set_fact:
+    penpot_restart_necessary: >-
+      {{
+        penpot_support_files_result.changed | default(false)
+        or penpot_container_images_pull_result.changed | default(false)
+        or penpot_network_creation_result_ansible_module.changed | default(false)
+        or penpot_network_creation_result_command.changed | default(false)
+        or penpot_systemd_services_result.changed | default(false)
+        or penpot_container_stale | bool
+      }}

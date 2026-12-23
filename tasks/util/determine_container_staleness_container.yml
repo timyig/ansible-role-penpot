@@ -1,0 +1,87 @@
+# SPDX-FileCopyrightText: 2026 Slavi Pantaleev
+# SPDX-FileCopyrightText: 2026 Timur Yigit
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+---
+# Determines whether a single running Penpot container is stale,
+# i.e. it was created from an older version of its configuration (env file, labels, systemd unit) or from an older image.
+#
+# Expects:
+# - `penpot_container_staleness_identifier`: the container (and systemd service) name
+# - `penpot_container_staleness_image`: the image the container is supposed to run
+# - `penpot_container_staleness_files`: files whose contents are frozen into the container at creation time
+#
+# Sets `penpot_container_staleness_container_stale` (bool).
+#
+# Used by `determine_container_staleness.yml`, once per container. Also ORs the result into `penpot_container_stale`.
+
+- name: Inspect the Penpot container ({{ penpot_container_staleness_identifier }})
+  ansible.builtin.command:
+    cmd: "{{ devture_systemd_docker_base_host_command_docker }} inspect --type=container {{ penpot_container_staleness_identifier }}"
+  register: penpot_container_staleness_container_inspect_result
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  # The output contains the container's environment variables, which include secrets.
+  no_log: true
+
+- name: Determine Penpot container facts ({{ penpot_container_staleness_identifier }})
+  vars:
+    container: "{{ (penpot_container_staleness_container_inspect_result.stdout | from_json | first) if penpot_container_staleness_container_inspect_result.rc == 0 else {} }}"
+    # `Created` looks like `2026-01-02T03:04:05.123456789Z` (always UTC, trailing zeros in the fractional part may be omitted).
+    container_created: "{{ container.Created | default('1970-01-01T00:00:00Z') }}"
+    container_created_fraction: "{{ container_created | regex_search('\\.([0-9]+)', '\\1') | default([], true) | first | default('0') }}"
+  ansible.builtin.set_fact:
+    penpot_container_staleness_container_running: "{{ container.State.Running | default(false) | bool }}"
+    penpot_container_staleness_container_created_timestamp: >-
+      {{
+        ((container_created[:19] ~ '+0000') | to_datetime('%Y-%m-%dT%H:%M:%S%z')).timestamp() | int
+        + ('0.' ~ container_created_fraction[:6]) | float
+      }}
+    penpot_container_staleness_container_image_id: "{{ container.Image | default('') }}"
+
+- name: Inspect the Penpot container image and files, if the container is running ({{ penpot_container_staleness_identifier }})
+  when: penpot_container_staleness_container_running | bool
+  block:
+    - name: Inspect the Penpot container image ({{ penpot_container_staleness_identifier }})
+      ansible.builtin.command:
+        cmd: "{{ devture_systemd_docker_base_host_command_docker }} image inspect --format={{ '{{' }}.Id{{ '}}' }} {{ penpot_container_staleness_image }}"
+      register: penpot_container_staleness_image_inspect_result
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Check Penpot files that affect the container ({{ penpot_container_staleness_identifier }})
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        get_checksum: false
+      register: penpot_container_staleness_file_stat_results
+      loop: "{{ penpot_container_staleness_files }}"
+
+- name: Determine whether the Penpot container is stale ({{ penpot_container_staleness_identifier }})
+  ansible.builtin.set_fact:
+    penpot_container_staleness_container_stale: >-
+      {{
+        penpot_container_staleness_container_running | bool
+        and (
+          (
+            penpot_container_staleness_image_inspect_result.rc == 0
+            and penpot_container_staleness_image_inspect_result.stdout | trim != penpot_container_staleness_container_image_id
+          )
+          or
+          (
+            penpot_container_staleness_file_stat_results.results
+            | selectattr('stat.exists')
+            | map(attribute='stat.mtime')
+            | map('float')
+            | select('gt', penpot_container_staleness_container_created_timestamp | float)
+            | list
+            | length > 0
+          )
+        )
+      }}
+
+- name: Remember whether any Penpot container is stale ({{ penpot_container_staleness_identifier }})
+  ansible.builtin.set_fact:
+    penpot_container_stale: "{{ penpot_container_stale | default(false) | bool or penpot_container_staleness_container_stale | bool }}"
