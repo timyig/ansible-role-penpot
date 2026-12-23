@@ -32,14 +32,29 @@
       `penpot_path_prefix` (`{{ penpot_path_prefix }}`) must be `/`. Hosting Penpot under a subpath is not supported by this role.
   when: penpot_path_prefix != '/'
 
-- name: Fail if penpot_flags contains a flag this role does not support
-  ansible.builtin.fail:
-    msg: >-
-      `penpot_flags` must not contain `{{ item }}`. This role runs neither the admin console nor the MCP server.
-  when: item in penpot_flags
-  with_items:
-    - enable-admin-console
-    - enable-mcp
+- name: Check the flags as Penpot will read them
+  vars:
+    # The tokens Penpot sees: the list joined with spaces, split on whitespace and commas.
+    # One list element can therefore hold several flags.
+    penpot_validation_flag_tokens: "{{ penpot_flags | join(' ') | regex_findall('[^\\s,]+') }}"
+  block:
+    - name: Fail if penpot_flags contains a flag this role does not support
+      ansible.builtin.fail:
+        msg: >-
+          `penpot_flags` must not contain `{{ item }}`. This role runs neither the admin console nor the MCP server.
+      when: item in penpot_validation_flag_tokens
+      with_items:
+        - enable-admin-console
+        - enable-mcp
+
+    - name: Fail if penpot_flags both enables and disables a flag
+      ansible.builtin.fail:
+        msg: >-
+          `penpot_flags` contains both `enable-{{ item }}` and `disable-{{ item }}`.
+          Penpot's backend and exporter read the flags as a set, not in list order, so which of the two wins is undefined.
+          For a flag the role manages, change its variable (for example `penpot_registration_enabled`) instead of contradicting it in `penpot_flags_custom`.
+      when: ('disable-' ~ item) in penpot_validation_flag_tokens
+      loop: "{{ penpot_validation_flag_tokens | select('match', 'enable-') | map('regex_replace', '^enable-', '') | unique | list }}"
 
 - name: Run if OIDC is enabled
   when: penpot_oidc_enabled | bool

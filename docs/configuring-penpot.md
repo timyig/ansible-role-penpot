@@ -298,6 +298,8 @@ Penpot is configured with feature flags in `PENPOT_FLAGS`. The role models the f
 
 The flags `enable-smtp`, `enable-login-with-oidc` and `enable-oidc-registration` follow `penpot_smtp_enabled`, `penpot_oidc_enabled` and `penpot_oidc_registration_enabled`. Any other flag goes into `penpot_flags_custom`, a list of flag names. See the [configuration guide](https://help.penpot.app/technical-guide/configuration/) of Penpot for the list.
 
+A flag must not appear both enabled and disabled, for example `enable-registration` together with `disable-registration`: Penpot's backend and exporter do not apply the flags in list order, so which of the two wins is undefined. The role rejects such a pair. To change a flag the role manages, set its variable from the table above instead of adding the opposite flag to `penpot_flags_custom`.
+
 ### Memory tuning
 
 By default, nothing limits the memory of the three containers.

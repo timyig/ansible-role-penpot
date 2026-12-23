@@ -130,10 +130,10 @@
     - name: Check that custom and auto flags arrive last, in that order
       vars:
         penpot_flags_auto: [enable-auto-flag]
-        penpot_flags_custom: [enable-telemetry, enable-custom-flag]
+        penpot_flags_custom: [enable-custom-flag, disable-onboarding]
       ansible.builtin.assert:
         that:
-          - penpot_flags == minimal_flags + ['enable-auto-flag', 'enable-telemetry', 'enable-custom-flag']
+          - penpot_flags == minimal_flags + ['enable-auto-flag', 'enable-custom-flag', 'disable-onboarding']
 
     - name: Check the public URI and the database URI
       ansible.builtin.assert:
@@ -859,6 +859,18 @@
       vars:
         bad: { name: "MCP flag", expect: "must not contain `enable-mcp`" }
         penpot_flags_custom: ["enable-mcp"]
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: MCP flag behind a space in one list element"
+      vars:
+        bad: { name: "MCP flag behind a space in one list element", expect: "must not contain `enable-mcp`" }
+        penpot_flags_custom: ["enable-custom-flag enable-mcp"]
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: flag both enabled and disabled"
+      vars:
+        bad: { name: "flag both enabled and disabled", expect: "contains both `enable-registration` and `disable-registration`" }
+        penpot_flags_custom: ["disable-registration"]
       ansible.builtin.include_tasks: reject.yml
 
     - name: "Reject the invalid fixture: OIDC without client ID"

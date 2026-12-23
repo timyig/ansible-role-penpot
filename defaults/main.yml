@@ -72,7 +72,8 @@ penpot_telemetry_enabled: false
 penpot_prepl_server_enabled: false
 
 penpot_flags: "{{ penpot_flags_default + penpot_flags_auto + penpot_flags_custom }}"
-# Built from the booleans above. Later tokens win in Penpot, so `penpot_flags_custom` can override it.
+# Built from the booleans above, which set the flags the role manages. `penpot_flags_custom` is for other flags.
+# A flag must not appear both enabled and disabled: Penpot does not apply flags in list order, and the role rejects it.
 penpot_flags_default: |
   {{
     ['disable-admin-console']
