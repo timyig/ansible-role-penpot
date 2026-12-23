@@ -795,6 +795,11 @@
         penpot_ssrf_allowed_hosts_custom: [idp.example.com]
       ansible.builtin.include_tasks: "{{ penpot_role }}/tasks/validate_config.yml"
 
+    - name: Accept an assets path whose name only starts with that of a per-container directory
+      vars:
+        penpot_assets_path: /mash/penpot/backend-assets
+      ansible.builtin.include_tasks: "{{ penpot_role }}/tasks/validate_config.yml"
+
     - name: "Reject the invalid fixture: empty hostname"
       vars:
         bad: { name: "empty hostname", expect: "required configuration setting (`penpot_hostname`)" }
@@ -847,6 +852,12 @@
       vars:
         bad: { name: "path prefix other than slash", expect: "`penpot_path_prefix` (`/penpot`) must be `/`" }
         penpot_path_prefix: "/penpot"
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: assets path inside the backend directory"
+      vars:
+        bad: { name: "assets path inside the backend directory", expect: "`penpot_assets_path` (`/mash/penpot/backend/assets/`) must not be or lie inside `/mash/penpot/backend`" }
+        penpot_assets_path: "/mash/penpot/backend/assets/"
       ansible.builtin.include_tasks: reject.yml
 
     - name: "Reject the invalid fixture: admin console flag"

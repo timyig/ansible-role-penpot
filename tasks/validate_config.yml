@@ -32,6 +32,20 @@
       `penpot_path_prefix` (`{{ penpot_path_prefix }}`) must be `/`. Hosting Penpot under a subpath is not supported by this role.
   when: penpot_path_prefix != '/'
 
+- name: Fail if penpot_assets_path lies inside a directory that uninstalling deletes
+  ansible.builtin.fail:
+    msg: >-
+      `penpot_assets_path` (`{{ penpot_assets_path }}`) must not be or lie inside `{{ item }}`,
+      because uninstalling the role deletes that directory. Keep the assets outside the backend, exporter and frontend base paths.
+  # Compared with a trailing slash on both sides, so that `/x/backend-data` is not taken to lie inside `/x/backend`.
+  when: >-
+    ((penpot_assets_path | string | regex_replace('/+', '/') | regex_replace('/$', '')) ~ '/')
+    .startswith((item | string | regex_replace('/+', '/') | regex_replace('/$', '')) ~ '/')
+  with_items:
+    - "{{ penpot_backend_base_path }}"
+    - "{{ penpot_exporter_base_path }}"
+    - "{{ penpot_frontend_base_path }}"
+
 - name: Check the flags as Penpot will read them
   vars:
     # The tokens Penpot sees: the list joined with spaces, split on whitespace and commas.

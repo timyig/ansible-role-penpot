@@ -50,8 +50,14 @@
     - "{{ penpot_exporter_base_path }}"
     - "{{ penpot_frontend_base_path }}"
 
+- name: Check existence of the Penpot assets path
+  ansible.builtin.stat:
+    path: "{{ penpot_assets_path }}"
+  register: penpot_assets_path_stat
+
 # We just want to notify the user. Deleting data is too destructive.
 - name: Inject the message about the kept Penpot assets and database
+  when: penpot_assets_path_stat.stat.exists | bool
   ansible.builtin.set_fact:
     devture_playbook_runtime_messages_list: |
       {{

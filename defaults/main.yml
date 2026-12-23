@@ -19,6 +19,7 @@ penpot_base_path: "/{{ penpot_identifier }}"
 penpot_backend_base_path: "{{ penpot_base_path }}/backend"
 penpot_exporter_base_path: "{{ penpot_base_path }}/exporter"
 penpot_frontend_base_path: "{{ penpot_base_path }}/frontend"
+# Must lie outside the three directories above, which uninstalling deletes. The role rejects it otherwise.
 penpot_assets_path: "{{ penpot_base_path }}/assets"
 
 # renovate: datasource=docker depName=penpotapp/backend
