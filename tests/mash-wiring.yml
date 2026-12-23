@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: 2026 Timur Yigit
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+---
+# Included by a throwaway playbook generated next to MASH's generated setup.yml.
+# That playbook loads the defaults of every role in setup.yml without running
+# their tasks, so the values below are the ones MASH would hand to the role.
+- name: Validate the Penpot configuration produced by the MASH wiring
+  ansible.builtin.include_role:
+    name: galaxy/penpot
+    tasks_from: validate_config
+    public: true
+
+- name: Check the identifier and the user
+  ansible.builtin.assert:
+    that:
+      - penpot_identifier == 'mash-penpot'
+      - penpot_uid | string == '999'
+
+- name: Check that the database is MASH's Postgres
+  ansible.builtin.assert:
+    that:
+      - penpot_database_hostname == postgres_connection_hostname
+
+- name: Check that Postgres manages exactly one Penpot database
+  ansible.builtin.assert:
+    that:
+      - postgres_managed_databases_auto | length == 1
+      - postgres_managed_databases_auto[0].name == 'penpot'
+
+- name: Check that the systemd service manager handles the three Penpot units
+  ansible.builtin.assert:
+    that:
+      - "'mash-penpot-backend.service' in devture_systemd_service_manager_services_list_auto | map(attribute='name')"
+      - "'mash-penpot-exporter.service' in devture_systemd_service_manager_services_list_auto | map(attribute='name')"
+      - "'mash-penpot-frontend.service' in devture_systemd_service_manager_services_list_auto | map(attribute='name')"
+
+- name: Check that the backend joins the Postgres and Valkey networks
+  ansible.builtin.assert:
+    that:
+      - postgres_container_network in penpot_backend_container_additional_networks
+      - valkey_container_network in penpot_backend_container_additional_networks
+
+- name: Check that the frontend joins the reverse-proxy network
+  ansible.builtin.assert:
+    that:
+      - mash_playbook_reverse_proxyable_services_additional_network in penpot_frontend_container_additional_networks
+
+- name: Check the Traefik entrypoint of the frontend
+  ansible.builtin.assert:
+    that:
+      - penpot_frontend_container_labels_traefik_entrypoints == traefik_entrypoint_primary
+
+- name: Check the derived keys
+  ansible.builtin.assert:
+    that:
+      - penpot_secret_key | length == 128
+      - penpot_exporter_shared_key != penpot_secret_key
