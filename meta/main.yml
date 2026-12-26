@@ -1,0 +1,21 @@
+---
+galaxy_info:
+  author: Timur Yigit
+  role_name: penpot
+  namespace: timyig
+  description: An Ansible role for installing Penpot, an open-source design and prototyping platform
+  platforms:
+    - name: Debian
+      versions:
+        - all
+    - name: Ubuntu
+      versions:
+        - all
+    - name: ArchLinux
+      versions:
+        - all
+    - name: EL
+      versions:
+        - all
+  license: AGPL-3.0-or-later
+  min_ansible_version: "2.1"

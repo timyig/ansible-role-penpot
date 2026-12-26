@@ -1,0 +1,44 @@
+# SPDX-FileCopyrightText: 2023 Julian-Samuel Gebühr
+# SPDX-FileCopyrightText: 2023 Slavi Pantaleev
+# SPDX-FileCopyrightText: 2026 Timur Yigit
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+---
+# Repository-owned component: Penpot, which MASH does not ship (decision
+# log, D23). wiring.yml and with/ are the ones of the component prepared for
+# MASH itself. Only this file differs: it has no `docs` row.
+#
+# The role comes from requirements.yml and is installed into roles/galaxy.
+# Its variables are described in roles/galaxy/penpot/docs/configuring-penpot.md.
+#
+# Delete this component once the pinned MASH ships its own `penpot`: the
+# playbook stops when both exist. The host variables stay the same.
+description: Open-source design and prototyping platform
+activation_prefix: penpot_
+
+# Entries added to other components' lists, while those components are in use
+inject:
+  systemd_service_manager:
+    services:
+      - name: "{{ penpot_backend_identifier }}.service"
+        priority: 2000
+        restart_necessary: "{{ penpot_restart_necessary | bool }}"
+        groups: [mash, penpot]
+        when: "{{ penpot_enabled }}"
+      - name: "{{ penpot_exporter_identifier }}.service"
+        priority: 2000
+        restart_necessary: "{{ penpot_restart_necessary | bool }}"
+        groups: [mash, penpot]
+        when: "{{ penpot_enabled }}"
+      - name: "{{ penpot_frontend_identifier }}.service"
+        priority: 2100
+        restart_necessary: "{{ penpot_restart_necessary | bool }}"
+        groups: [mash, penpot]
+        when: "{{ penpot_enabled }}"
+  postgres:
+    managed_databases:
+      - name: "{{ penpot_database_name }}"
+        username: "{{ penpot_database_username }}"
+        password: "{{ penpot_database_password }}"
+        when: "{{ penpot_enabled and penpot_database_hostname == postgres_connection_hostname }}"

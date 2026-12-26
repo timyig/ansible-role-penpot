@@ -1,0 +1,130 @@
+# SPDX-FileCopyrightText: 2023 Julian-Samuel Gebühr
+# SPDX-FileCopyrightText: 2026 Suguru Hirahara
+# SPDX-FileCopyrightText: 2026 Timur Yigit
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+---
+- name: Fail if required Penpot settings not defined
+  ansible.builtin.fail:
+    msg: >-
+      You need to define a required configuration setting (`{{ item }}`).
+  when: "lookup('vars', item, default='') | string | length == 0"
+  with_items:
+    - penpot_hostname
+    - penpot_uid
+    - penpot_gid
+    - penpot_secret_key
+    - penpot_database_hostname
+    - penpot_database_password
+    - penpot_redis_hostname
+
+- name: Fail if penpot_secret_key is the public placeholder of the upstream compose file
+  ansible.builtin.fail:
+    msg: >-
+      `penpot_secret_key` must not be the public placeholder value `change-this-insecure-key`.
+      Generate a secret, for example with `python3 -c "import secrets; print(secrets.token_urlsafe(64))"`.
+  when: penpot_secret_key == 'change-this-insecure-key'
+
+- name: Fail if penpot_path_prefix is not a slash
+  ansible.builtin.fail:
+    msg: >-
+      `penpot_path_prefix` (`{{ penpot_path_prefix }}`) must be `/`. Hosting Penpot under a subpath is not supported by this role.
+  when: penpot_path_prefix != '/'
+
+- name: Fail if penpot_assets_path lies inside a directory that uninstalling deletes
+  ansible.builtin.fail:
+    msg: >-
+      `penpot_assets_path` (`{{ penpot_assets_path }}`) must not be or lie inside `{{ item }}`,
+      because uninstalling the role deletes that directory. Keep the assets outside the backend, exporter and frontend base paths.
+  # Compared with a trailing slash on both sides, so that `/x/backend-data` is not taken to lie inside `/x/backend`.
+  when: >-
+    ((penpot_assets_path | string | regex_replace('/+', '/') | regex_replace('/$', '')) ~ '/')
+    .startswith((item | string | regex_replace('/+', '/') | regex_replace('/$', '')) ~ '/')
+  with_items:
+    - "{{ penpot_backend_base_path }}"
+    - "{{ penpot_exporter_base_path }}"
+    - "{{ penpot_frontend_base_path }}"
+
+- name: Check the flags as Penpot will read them
+  vars:
+    # The tokens Penpot sees: the list joined with spaces, split on whitespace and commas.
+    # One list element can therefore hold several flags.
+    penpot_validation_flag_tokens: "{{ penpot_flags | join(' ') | regex_findall('[^\\s,]+') }}"
+  block:
+    - name: Fail if penpot_flags contains a flag this role does not support
+      ansible.builtin.fail:
+        msg: >-
+          `penpot_flags` must not contain `{{ item }}`. This role runs neither the admin console nor the MCP server.
+      when: item in penpot_validation_flag_tokens
+      with_items:
+        - enable-admin-console
+        - enable-mcp
+
+    - name: Fail if penpot_flags both enables and disables a flag
+      ansible.builtin.fail:
+        msg: >-
+          `penpot_flags` contains both `enable-{{ item }}` and `disable-{{ item }}`.
+          Penpot's backend and exporter read the flags as a set, not in list order, so which of the two wins is undefined.
+          For a flag the role manages, change its variable (for example `penpot_registration_enabled`) instead of contradicting it in `penpot_flags_custom`.
+      when: ('disable-' ~ item) in penpot_validation_flag_tokens
+      loop: "{{ penpot_validation_flag_tokens | select('match', 'enable-') | map('regex_replace', '^enable-', '') | unique | list }}"
+
+- name: Run if OIDC is enabled
+  when: penpot_oidc_enabled | bool
+  block:
+    - name: Fail if OIDC settings required for Penpot are not defined
+      ansible.builtin.fail:
+        msg: >-
+          `{{ item }}` must be set when `penpot_oidc_enabled` is true.
+      when: "lookup('vars', item, default='') | string | length == 0"
+      with_items:
+        - penpot_oidc_base_uri
+        - penpot_oidc_client_id
+        - penpot_oidc_client_secret
+
+    - name: Fail if the OIDC base URI does not end with a slash
+      ansible.builtin.fail:
+        msg: >-
+          `penpot_oidc_base_uri` (`{{ penpot_oidc_base_uri }}`) must end with `/`.
+          Penpot resolves the discovery document relative to this URI, and a path without a trailing slash loses its last segment.
+      when: not (penpot_oidc_base_uri | string).endswith('/')
+
+- name: Fail if an entry of penpot_ssrf_allowed_hosts is not a lower-case host name
+  ansible.builtin.fail:
+    msg: >-
+      The entry `{{ item.0 }}` of `penpot_ssrf_allowed_hosts` contains {{ item.1.label }}.
+      Entries must be lower-case host names, without scheme, port, slash or space.
+  when: item.0 | string is regex(item.1.pattern)
+  loop: "{{ penpot_ssrf_allowed_hosts | product(penpot_validation_ssrf_host_rules) | list }}"
+  loop_control:
+    label: "{{ item.0 }}"
+  vars:
+    penpot_validation_ssrf_host_rules:
+      - { label: upper-case letters, pattern: "[A-Z]" }
+      - { label: a scheme or port, pattern: ":" }
+      - { label: a slash, pattern: "/" }
+      - { label: a space, pattern: "\\s" }
+
+- name: Run if SMTP is enabled
+  when: penpot_smtp_enabled | bool
+  block:
+    - name: Fail if SMTP settings required for Penpot are not defined
+      ansible.builtin.fail:
+        msg: >-
+          `{{ item }}` must be set when `penpot_smtp_enabled` is true.
+      when: "lookup('vars', item, default='') | string | length == 0"
+      with_items:
+        - penpot_smtp_host
+        - penpot_smtp_default_from
+
+- name: Run if Traefik is enabled for Penpot's frontend
+  when: penpot_frontend_container_labels_traefik_enabled | bool
+  block:
+    - name: Fail if Traefik settings required for Penpot's frontend are not defined
+      ansible.builtin.fail:
+        msg: >-
+          You need to define a required configuration setting (`{{ item }}`).
+      when: "lookup('vars', item, default='') | string | length == 0"
+      with_items:
+        - penpot_frontend_container_labels_traefik_hostname

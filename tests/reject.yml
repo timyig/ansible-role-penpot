@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: 2026 Timur Yigit
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+---
+# Included by tests/verify.yml once per bad fixture. The caller sets the bad values as task
+# variables and passes `bad` with `name` and `expect`. `expect` is text that only the rule under
+# test puts into its failure message.
+- name: "Test the invalid fixture against the real validator: {{ bad.name }}"
+  block:
+    - name: "Run the validation with the invalid fixture: {{ bad.name }}"
+      ansible.builtin.include_tasks: "{{ penpot_role }}/tasks/validate_config.yml"
+
+    - name: "Fail the test when the invalid fixture was accepted: {{ bad.name }}"
+      ansible.builtin.assert:
+        that: false
+        fail_msg: "The validation accepted the invalid fixture `{{ bad.name }}`."
+  rescue:
+    - name: "Confirm the rejection came from the rule under test: {{ bad.name }}"
+      vars:
+        failure_messages: >-
+          {{
+            [ansible_failed_result.msg | default('')]
+            + (ansible_failed_result.results | default([]) | map(attribute='msg', default='') | list)
+          }}
+        failure_text: "{{ failure_messages | join(' | ') }}"
+      ansible.builtin.assert:
+        that:
+          - ansible_failed_task.action == 'ansible.builtin.fail'
+          - bad.expect in failure_text
+          - "'conditional check' not in failure_text"
+          - "'emplating' not in failure_text"
+        fail_msg: >-
+          The fixture `{{ bad.name }}` was not rejected by the rule under test.
+          Expected `{{ bad.expect }}`, got `{{ failure_text }}` from the task `{{ ansible_failed_task.name }}`.

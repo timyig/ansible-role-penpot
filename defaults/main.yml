@@ -1,0 +1,488 @@
+# SPDX-FileCopyrightText: 2023, 2024 Julian-Samuel Gebühr
+# SPDX-FileCopyrightText: 2023, 2024 Nikita Chernyi
+# SPDX-FileCopyrightText: 2023, 2025 MASH project contributors
+# SPDX-FileCopyrightText: 2023-2025 Slavi Pantaleev
+# SPDX-FileCopyrightText: 2024 Sergio Durigan Junior
+# SPDX-FileCopyrightText: 2024 noah
+# SPDX-FileCopyrightText: 2025, 2026 Suguru Hirahara
+# SPDX-FileCopyrightText: 2026 Timur Yigit
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+---
+# Project source code URL: https://github.com/penpot/penpot
+
+penpot_enabled: true
+
+penpot_identifier: penpot
+penpot_base_path: "/{{ penpot_identifier }}"
+penpot_backend_base_path: "{{ penpot_base_path }}/backend"
+penpot_exporter_base_path: "{{ penpot_base_path }}/exporter"
+penpot_frontend_base_path: "{{ penpot_base_path }}/frontend"
+# Must lie outside the three directories above, which uninstalling deletes. The role rejects it otherwise.
+penpot_assets_path: "{{ penpot_base_path }}/assets"
+
+# renovate: datasource=docker depName=penpotapp/backend
+penpot_version: 2.20.0
+
+penpot_uid: ""
+penpot_gid: ""
+
+# The scheme used for serving Penpot.
+penpot_scheme: https
+
+# The hostname at which Penpot is served.
+penpot_hostname: ""
+
+# Must be `/`. Hosting under a subpath is not supported by this role.
+penpot_path_prefix: /
+
+penpot_public_uri: "{{ penpot_scheme }}://{{ penpot_hostname }}"
+
+penpot_container_image_registry_prefix: "{{ penpot_container_image_registry_prefix_upstream }}"
+penpot_container_image_registry_prefix_upstream: "{{ penpot_container_image_registry_prefix_upstream_default }}"
+penpot_container_image_registry_prefix_upstream_default: docker.io/
+
+# The base container network. It will be auto-created by this role if it doesn't exist already.
+penpot_container_network: "{{ penpot_identifier }}"
+
+# Control if the container network is deleted on uninstalling.
+penpot_container_network_deletion_enabled: true
+
+# Set by the role when a unit, env file, labels file or image changed.
+penpot_restart_necessary: false
+
+########################################################################
+#                                                                      #
+# application settings                                                 #
+#                                                                      #
+########################################################################
+
+# Master key. Required. Generate with: python3 -c "import secrets; print(secrets.token_urlsafe(64))"
+penpot_secret_key: ""
+# Optional key shared by backend and exporter only. When empty, the exporter receives the master key.
+penpot_exporter_shared_key: ""
+
+penpot_registration_enabled: true
+penpot_login_with_password_enabled: true
+# Verification needs a mailer, so it follows SMTP by default.
+penpot_email_verification_enabled: "{{ penpot_smtp_enabled }}"
+penpot_secure_session_cookies_enabled: "{{ penpot_scheme == 'https' }}"
+penpot_telemetry_enabled: false
+# Needed for `manage.py` inside the backend container.
+penpot_prepl_server_enabled: false
+
+penpot_flags: "{{ penpot_flags_default + penpot_flags_auto + penpot_flags_custom }}"
+# Built from the booleans above, which set the flags the role manages. `penpot_flags_custom` is for other flags.
+# A flag must not appear both enabled and disabled: Penpot does not apply flags in list order, and the role rejects it.
+penpot_flags_default: |
+  {{
+    ['disable-admin-console']
+    + [('enable' if penpot_registration_enabled else 'disable') ~ '-registration']
+    + [('enable' if penpot_login_with_password_enabled else 'disable') ~ '-login-with-password']
+    + [('enable' if penpot_email_verification_enabled else 'disable') ~ '-email-verification']
+    + [('enable' if penpot_secure_session_cookies_enabled else 'disable') ~ '-secure-session-cookies']
+    + [('enable' if penpot_telemetry_enabled else 'disable') ~ '-telemetry']
+    + (['enable-smtp'] if penpot_smtp_enabled else [])
+    + (['enable-login-with-oidc'] if penpot_oidc_enabled else [])
+    + (['enable-oidc-registration'] if penpot_oidc_enabled and penpot_oidc_registration_enabled else [])
+    + (['enable-prepl-server'] if penpot_prepl_server_enabled else [])
+  }}
+penpot_flags_auto: []
+penpot_flags_custom: []
+
+penpot_http_server_max_body_size: 367001600
+# Kept for parity with upstream's compose file. The Penpot 2.20.0 backend does not read it.
+penpot_http_server_max_multipart_body_size: 367001600
+
+########################################################################
+#                                                                      #
+# /application settings                                                #
+#                                                                      #
+########################################################################
+
+########################################################################
+#                                                                      #
+# database                                                             #
+#                                                                      #
+########################################################################
+
+penpot_database_hostname: ""
+penpot_database_port: 5432
+penpot_database_name: penpot
+penpot_database_username: penpot
+penpot_database_password: ""
+penpot_database_uri: "postgresql://{{ penpot_database_hostname }}:{{ penpot_database_port }}/{{ penpot_database_name }}"
+
+########################################################################
+#                                                                      #
+# /database                                                            #
+#                                                                      #
+########################################################################
+
+########################################################################
+#                                                                      #
+# redis                                                                #
+#                                                                      #
+########################################################################
+
+penpot_redis_hostname: ""
+penpot_redis_port: 6379
+penpot_redis_password: ""
+penpot_redis_database: 0
+# redis://[:password@]hostname:port/database, with the password URL-encoded as in the Funkwhale role
+penpot_redis_uri: "redis://{% if penpot_redis_password %}:{{ penpot_redis_password | urlencode | replace('/', '%2F') }}@{% endif %}{{ penpot_redis_hostname }}:{{ penpot_redis_port }}/{{ penpot_redis_database }}"
+
+########################################################################
+#                                                                      #
+# /redis                                                               #
+#                                                                      #
+########################################################################
+
+########################################################################
+#                                                                      #
+# OIDC                                                                 #
+#                                                                      #
+########################################################################
+
+penpot_oidc_enabled: false
+# Create accounts on first OIDC sign-in even when open registration is disabled.
+penpot_oidc_registration_enabled: false
+# Label of the sign-in button (frontend). Empty keeps Penpot's default.
+penpot_oidc_name: ""
+# Required with OIDC, and must end with a slash: discovery resolves `.well-known/openid-configuration` relative to it.
+penpot_oidc_base_uri: ""
+penpot_oidc_client_id: ""
+penpot_oidc_client_secret: ""
+# Optional, in addition to the base URI, which stays required. With auth, token and user URIs all set, Penpot skips discovery at backend start.
+penpot_oidc_auth_uri: ""
+penpot_oidc_token_uri: ""
+penpot_oidc_user_uri: ""
+penpot_oidc_jwks_uri: ""
+# Empty keeps Penpot's default: openid profile email.
+penpot_oidc_scopes: []
+
+# Hosts the backend may contact even when they resolve to private addresses. Lower case, host names only.
+penpot_ssrf_allowed_hosts: "{{ penpot_ssrf_allowed_hosts_auto + penpot_ssrf_allowed_hosts_custom }}"
+penpot_ssrf_allowed_hosts_auto: []
+penpot_ssrf_allowed_hosts_custom: []
+
+########################################################################
+#                                                                      #
+# /OIDC                                                                #
+#                                                                      #
+########################################################################
+
+########################################################################
+#                                                                      #
+# SMTP                                                                 #
+#                                                                      #
+########################################################################
+
+penpot_smtp_enabled: false
+penpot_smtp_host: ""
+penpot_smtp_port: 587
+penpot_smtp_username: ""
+penpot_smtp_password: ""
+penpot_smtp_tls: true
+penpot_smtp_ssl: false
+penpot_smtp_default_from: ""
+penpot_smtp_default_reply_to: "{{ penpot_smtp_default_from }}"
+
+########################################################################
+#                                                                      #
+# /SMTP                                                                #
+#                                                                      #
+########################################################################
+
+########################################################################
+#                                                                      #
+# backend                                                              #
+#                                                                      #
+########################################################################
+
+penpot_backend_identifier: "{{ penpot_identifier }}-backend"
+penpot_backend_container_image: "{{ penpot_container_image_registry_prefix }}penpotapp/backend:{{ penpot_backend_container_image_tag }}"
+penpot_backend_container_image_tag: "{{ penpot_version }}"
+
+# The base container network. It will be auto-created by this role if it doesn't exist already.
+penpot_backend_container_network: "{{ penpot_container_network }}"
+
+# The port the image listens on. It must match the image and is not a setting: changing it does not change that port.
+penpot_backend_container_http_port: 6060
+penpot_backend_container_assets_path: /opt/data/assets
+
+# A list of additional container networks that the container would be connected to.
+# The role does not create these networks, so make sure they already exist.
+penpot_backend_container_additional_networks: "{{ penpot_backend_container_additional_networks_auto + penpot_backend_container_additional_networks_custom }}"
+penpot_backend_container_additional_networks_auto: []
+penpot_backend_container_additional_networks_custom: []
+
+# A list of extra arguments to pass to the container (run) statement
+penpot_backend_container_extra_arguments: "{{ penpot_backend_container_extra_arguments_auto + penpot_backend_container_extra_arguments_custom }}"
+penpot_backend_container_extra_arguments_auto: []
+penpot_backend_container_extra_arguments_custom: []
+
+# List of systemd services that the backend systemd service depends on
+penpot_backend_systemd_required_services_list: "{{ penpot_backend_systemd_required_services_list_default + penpot_backend_systemd_required_services_list_auto + penpot_backend_systemd_required_services_list_custom }}"
+penpot_backend_systemd_required_services_list_default: "{{ [devture_systemd_docker_base_docker_service_name] if devture_systemd_docker_base_docker_service_name else [] }}"
+penpot_backend_systemd_required_services_list_auto: []
+penpot_backend_systemd_required_services_list_custom: []
+
+# List of systemd services that the backend systemd service wants
+penpot_backend_systemd_wanted_services_list: "{{ penpot_backend_systemd_wanted_services_list_auto + penpot_backend_systemd_wanted_services_list_custom }}"
+penpot_backend_systemd_wanted_services_list_auto: []
+penpot_backend_systemd_wanted_services_list_custom: []
+
+# Controls how long to wait for the container to stop gracefully before killing it.
+penpot_backend_container_stop_grace_time_seconds: "{{ devture_systemd_docker_base_container_stop_grace_time_seconds }}"
+
+# Controls how long the pre-start cleanup should wait for stale container-name release
+# before failing startup explicitly.
+penpot_backend_container_cleanup_timeout_seconds: "{{ devture_systemd_docker_base_container_cleanup_timeout_seconds }}"
+
+# Controls the delay between pre-start cleanup retries.
+penpot_backend_container_cleanup_retry_delay_seconds: "{{ devture_systemd_docker_base_container_cleanup_retry_delay_seconds }}"
+
+# Shell command used in the systemd pre-start phase to deterministically remove a stale
+# container and wait until Docker releases its name.
+penpot_backend_container_cleanup_command: |
+  i=0;
+  while [ "$i" -lt {{ penpot_backend_container_cleanup_timeout_seconds }} ]; do
+  {{ devture_systemd_docker_base_host_command_docker }} stop -t {{ penpot_backend_container_stop_grace_time_seconds }} {{ penpot_backend_identifier }} >/dev/null 2>&1 || true;
+  {{ devture_systemd_docker_base_host_command_docker }} rm -f {{ penpot_backend_identifier }} >/dev/null 2>&1 || true;
+  if {{ devture_systemd_docker_base_host_command_docker }} container inspect {{ penpot_backend_identifier }} >/dev/null 2>&1; then
+  i=$((i + 1));
+  sleep {{ penpot_backend_container_cleanup_retry_delay_seconds }};
+  continue;
+  fi;
+  if {{ devture_systemd_docker_base_host_command_docker }} info >/dev/null 2>&1; then
+  exit 0;
+  fi;
+  echo "Failed to query Docker daemon while cleaning up {{ penpot_backend_identifier }}" >&2;
+  exit 1;
+  done;
+  echo "Failed to remove stale container {{ penpot_backend_identifier }} after {{ penpot_backend_container_cleanup_timeout_seconds }} attempts" >&2;
+  exit 1
+
+# Appended to the JVM options, for example -Xmx1g. Empty leaves the JVM default (a quarter of the memory it sees).
+penpot_backend_java_opts: ""
+
+# Extra lines for the env file, one KEY=value per line.
+penpot_backend_environment_variables_additional_variables: ""
+
+########################################################################
+#                                                                      #
+# /backend                                                             #
+#                                                                      #
+########################################################################
+
+########################################################################
+#                                                                      #
+# exporter                                                             #
+#                                                                      #
+########################################################################
+
+penpot_exporter_identifier: "{{ penpot_identifier }}-exporter"
+penpot_exporter_container_image: "{{ penpot_container_image_registry_prefix }}penpotapp/exporter:{{ penpot_exporter_container_image_tag }}"
+penpot_exporter_container_image_tag: "{{ penpot_version }}"
+
+# The base container network. It will be auto-created by this role if it doesn't exist already.
+penpot_exporter_container_network: "{{ penpot_container_network }}"
+
+# The port the image listens on. It must match the image and is not a setting: changing it does not change that port.
+penpot_exporter_container_http_port: 6061
+# Where the exporter loads pages from. Kept inside the container network.
+penpot_exporter_internal_uri: "http://{{ penpot_frontend_identifier }}:{{ penpot_frontend_container_http_port }}"
+
+# A list of additional container networks that the container would be connected to.
+# The role does not create these networks, so make sure they already exist.
+penpot_exporter_container_additional_networks: "{{ penpot_exporter_container_additional_networks_auto + penpot_exporter_container_additional_networks_custom }}"
+penpot_exporter_container_additional_networks_auto: []
+penpot_exporter_container_additional_networks_custom: []
+
+# A list of extra arguments to pass to the container (run) statement
+penpot_exporter_container_extra_arguments: "{{ penpot_exporter_container_extra_arguments_auto + penpot_exporter_container_extra_arguments_custom }}"
+penpot_exporter_container_extra_arguments_auto: []
+penpot_exporter_container_extra_arguments_custom: []
+
+# List of systemd services that the exporter systemd service depends on
+penpot_exporter_systemd_required_services_list: "{{ penpot_exporter_systemd_required_services_list_default + penpot_exporter_systemd_required_services_list_auto + penpot_exporter_systemd_required_services_list_custom }}"
+penpot_exporter_systemd_required_services_list_default: "{{ [devture_systemd_docker_base_docker_service_name] if devture_systemd_docker_base_docker_service_name else [] }}"
+penpot_exporter_systemd_required_services_list_auto: []
+penpot_exporter_systemd_required_services_list_custom: []
+
+# List of systemd services that the exporter systemd service wants
+penpot_exporter_systemd_wanted_services_list: "{{ penpot_exporter_systemd_wanted_services_list_auto + penpot_exporter_systemd_wanted_services_list_custom }}"
+penpot_exporter_systemd_wanted_services_list_auto: []
+penpot_exporter_systemd_wanted_services_list_custom: []
+
+# Controls how long to wait for the container to stop gracefully before killing it.
+penpot_exporter_container_stop_grace_time_seconds: "{{ devture_systemd_docker_base_container_stop_grace_time_seconds }}"
+
+# Controls how long the pre-start cleanup should wait for stale container-name release
+# before failing startup explicitly.
+penpot_exporter_container_cleanup_timeout_seconds: "{{ devture_systemd_docker_base_container_cleanup_timeout_seconds }}"
+
+# Controls the delay between pre-start cleanup retries.
+penpot_exporter_container_cleanup_retry_delay_seconds: "{{ devture_systemd_docker_base_container_cleanup_retry_delay_seconds }}"
+
+# Shell command used in the systemd pre-start phase to deterministically remove a stale
+# container and wait until Docker releases its name.
+penpot_exporter_container_cleanup_command: |
+  i=0;
+  while [ "$i" -lt {{ penpot_exporter_container_cleanup_timeout_seconds }} ]; do
+  {{ devture_systemd_docker_base_host_command_docker }} stop -t {{ penpot_exporter_container_stop_grace_time_seconds }} {{ penpot_exporter_identifier }} >/dev/null 2>&1 || true;
+  {{ devture_systemd_docker_base_host_command_docker }} rm -f {{ penpot_exporter_identifier }} >/dev/null 2>&1 || true;
+  if {{ devture_systemd_docker_base_host_command_docker }} container inspect {{ penpot_exporter_identifier }} >/dev/null 2>&1; then
+  i=$((i + 1));
+  sleep {{ penpot_exporter_container_cleanup_retry_delay_seconds }};
+  continue;
+  fi;
+  if {{ devture_systemd_docker_base_host_command_docker }} info >/dev/null 2>&1; then
+  exit 0;
+  fi;
+  echo "Failed to query Docker daemon while cleaning up {{ penpot_exporter_identifier }}" >&2;
+  exit 1;
+  done;
+  echo "Failed to remove stale container {{ penpot_exporter_identifier }} after {{ penpot_exporter_container_cleanup_timeout_seconds }} attempts" >&2;
+  exit 1
+
+# Extra lines for the env file, one KEY=value per line.
+penpot_exporter_environment_variables_additional_variables: ""
+
+########################################################################
+#                                                                      #
+# /exporter                                                            #
+#                                                                      #
+########################################################################
+
+########################################################################
+#                                                                      #
+# frontend                                                             #
+#                                                                      #
+########################################################################
+
+penpot_frontend_identifier: "{{ penpot_identifier }}-frontend"
+penpot_frontend_container_image: "{{ penpot_container_image_registry_prefix }}penpotapp/frontend:{{ penpot_frontend_container_image_tag }}"
+penpot_frontend_container_image_tag: "{{ penpot_version }}"
+
+# The base container network. It will be auto-created by this role if it doesn't exist already.
+penpot_frontend_container_network: "{{ penpot_container_network }}"
+
+# The port the image listens on. It must match the image and is not a setting: changing it does not change that port.
+penpot_frontend_container_http_port: 8080
+# The path the image's nginx serves assets from. It must match the image and is not a setting.
+penpot_frontend_container_assets_path: /opt/data/assets
+# Optional host port, e.g. 127.0.0.1:8080. Empty publishes nothing.
+penpot_frontend_container_http_host_bind_port: ""
+penpot_frontend_backend_uri: "http://{{ penpot_backend_identifier }}:{{ penpot_backend_container_http_port }}"
+penpot_frontend_exporter_uri: "http://{{ penpot_exporter_identifier }}:{{ penpot_exporter_container_http_port }}"
+# Empty keeps the image defaults: one worker per CPU and 65535 connections per worker.
+penpot_frontend_http_server_worker_processes: ""
+penpot_frontend_http_server_worker_connections: ""
+penpot_frontend_ipv6_listen_enabled: true
+
+# A list of additional container networks that the container would be connected to.
+# The role does not create these networks, so make sure they already exist.
+penpot_frontend_container_additional_networks: "{{ penpot_frontend_container_additional_networks_auto + penpot_frontend_container_additional_networks_custom }}"
+penpot_frontend_container_additional_networks_auto: []
+penpot_frontend_container_additional_networks_custom: []
+
+# A list of extra arguments to pass to the container (run) statement
+penpot_frontend_container_extra_arguments: "{{ penpot_frontend_container_extra_arguments_auto + penpot_frontend_container_extra_arguments_custom }}"
+penpot_frontend_container_extra_arguments_auto: []
+penpot_frontend_container_extra_arguments_custom: []
+
+# List of systemd services that the frontend systemd service depends on
+penpot_frontend_systemd_required_services_list: "{{ penpot_frontend_systemd_required_services_list_default + penpot_frontend_systemd_required_services_list_auto + penpot_frontend_systemd_required_services_list_custom }}"
+penpot_frontend_systemd_required_services_list_default: |
+  {{
+    ([devture_systemd_docker_base_docker_service_name] if devture_systemd_docker_base_docker_service_name else [])
+    + [penpot_backend_identifier ~ '.service', penpot_exporter_identifier ~ '.service']
+  }}
+penpot_frontend_systemd_required_services_list_auto: []
+penpot_frontend_systemd_required_services_list_custom: []
+
+# List of systemd services that the frontend systemd service wants
+penpot_frontend_systemd_wanted_services_list: "{{ penpot_frontend_systemd_wanted_services_list_auto + penpot_frontend_systemd_wanted_services_list_custom }}"
+penpot_frontend_systemd_wanted_services_list_auto: []
+penpot_frontend_systemd_wanted_services_list_custom: []
+
+# Controls how long to wait for the container to stop gracefully before killing it.
+penpot_frontend_container_stop_grace_time_seconds: "{{ devture_systemd_docker_base_container_stop_grace_time_seconds }}"
+
+# Controls how long the pre-start cleanup should wait for stale container-name release
+# before failing startup explicitly.
+penpot_frontend_container_cleanup_timeout_seconds: "{{ devture_systemd_docker_base_container_cleanup_timeout_seconds }}"
+
+# Controls the delay between pre-start cleanup retries.
+penpot_frontend_container_cleanup_retry_delay_seconds: "{{ devture_systemd_docker_base_container_cleanup_retry_delay_seconds }}"
+
+# Shell command used in the systemd pre-start phase to deterministically remove a stale
+# container and wait until Docker releases its name.
+penpot_frontend_container_cleanup_command: |
+  i=0;
+  while [ "$i" -lt {{ penpot_frontend_container_cleanup_timeout_seconds }} ]; do
+  {{ devture_systemd_docker_base_host_command_docker }} stop -t {{ penpot_frontend_container_stop_grace_time_seconds }} {{ penpot_frontend_identifier }} >/dev/null 2>&1 || true;
+  {{ devture_systemd_docker_base_host_command_docker }} rm -f {{ penpot_frontend_identifier }} >/dev/null 2>&1 || true;
+  if {{ devture_systemd_docker_base_host_command_docker }} container inspect {{ penpot_frontend_identifier }} >/dev/null 2>&1; then
+  i=$((i + 1));
+  sleep {{ penpot_frontend_container_cleanup_retry_delay_seconds }};
+  continue;
+  fi;
+  if {{ devture_systemd_docker_base_host_command_docker }} info >/dev/null 2>&1; then
+  exit 0;
+  fi;
+  echo "Failed to query Docker daemon while cleaning up {{ penpot_frontend_identifier }}" >&2;
+  exit 1;
+  done;
+  echo "Failed to remove stale container {{ penpot_frontend_identifier }} after {{ penpot_frontend_container_cleanup_timeout_seconds }} attempts" >&2;
+  exit 1
+
+# Extra lines for the env file, one KEY=value per line.
+penpot_frontend_environment_variables_additional_variables: ""
+
+# penpot_frontend_container_labels_traefik_enabled controls whether labels to assist a Traefik reverse-proxy will be attached to the container.
+# See `../templates/labels_frontend.j2` for details.
+#
+# To inject your own other container labels, see `penpot_frontend_container_labels_additional_labels_custom`.
+penpot_frontend_container_labels_traefik_enabled: true
+penpot_frontend_container_labels_traefik_docker_network: "{{ penpot_frontend_container_network }}"
+penpot_frontend_container_labels_traefik_hostname: "{{ penpot_hostname }}"
+penpot_frontend_container_labels_traefik_path_prefix: "{{ penpot_path_prefix }}"
+penpot_frontend_container_labels_traefik_rule: "Host(`{{ penpot_frontend_container_labels_traefik_hostname }}`){% if penpot_frontend_container_labels_traefik_path_prefix != '/' %} && PathPrefix(`{{ penpot_frontend_container_labels_traefik_path_prefix }}`){% endif %}"
+penpot_frontend_container_labels_traefik_priority: 0
+penpot_frontend_container_labels_traefik_entrypoints: web-secure
+penpot_frontend_container_labels_traefik_tls: "{{ penpot_frontend_container_labels_traefik_entrypoints != 'web' }}"
+penpot_frontend_container_labels_traefik_tls_certResolver: default  # noqa var-naming
+
+# Controls which additional headers to attach to all HTTP requests.
+# To add your own custom request headers, use `penpot_frontend_container_labels_traefik_additional_request_headers_custom`
+penpot_frontend_container_labels_traefik_additional_request_headers: "{{ penpot_frontend_container_labels_traefik_additional_request_headers_auto | combine(penpot_frontend_container_labels_traefik_additional_request_headers_custom) }}"
+penpot_frontend_container_labels_traefik_additional_request_headers_auto: {}
+penpot_frontend_container_labels_traefik_additional_request_headers_custom: {}
+
+# Controls which additional headers to attach to all HTTP responses.
+# To add your own custom response headers, use `penpot_frontend_container_labels_traefik_additional_response_headers_custom`
+penpot_frontend_container_labels_traefik_additional_response_headers: "{{ penpot_frontend_container_labels_traefik_additional_response_headers_auto | combine(penpot_frontend_container_labels_traefik_additional_response_headers_custom) }}"
+penpot_frontend_container_labels_traefik_additional_response_headers_auto: {}
+penpot_frontend_container_labels_traefik_additional_response_headers_custom: {}
+
+# Contains a list of additional labels to add to the container label file.
+# To add your own custom labels, use `penpot_frontend_container_labels_additional_labels_custom`
+# See `../templates/labels_frontend.j2` for details.
+#
+# Example:
+# penpot_frontend_container_labels_additional_labels_custom:
+#   - my.label=1
+#   - another.label="here"
+penpot_frontend_container_labels_additional_labels: "{{ penpot_frontend_container_labels_additional_labels_auto + penpot_frontend_container_labels_additional_labels_custom }}"
+penpot_frontend_container_labels_additional_labels_auto: []
+penpot_frontend_container_labels_additional_labels_custom: []
+
+########################################################################
+#                                                                      #
+# /frontend                                                            #
+#                                                                      #
+########################################################################

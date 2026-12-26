@@ -1,0 +1,972 @@
+# SPDX-FileCopyrightText: 2026 Timur Yigit
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+---
+# Run from the role directory with `ansible-playbook -i localhost, tests/verify.yml`.
+# This checks the computed variables only. It says nothing about whether Penpot starts.
+- name: Verify the Penpot role variables offline
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    penpot_role: "{{ playbook_dir }}/.."
+    # Fixture values standing in for the MASH wiring. All of them are fake.
+    penpot_identifier: mash-penpot
+    penpot_base_path: /mash/penpot
+    penpot_uid: 999
+    penpot_gid: 988
+    penpot_hostname: penpot.example.com
+    penpot_secret_key: fixture-secret-key
+    penpot_database_hostname: mash-postgres
+    penpot_database_username: fixture-db-user
+    penpot_database_password: fixture-database-password
+    penpot_redis_hostname: mash-valkey
+    devture_systemd_docker_base_docker_service_name: docker.service
+    devture_systemd_docker_base_host_command_docker: /usr/bin/env docker
+    devture_systemd_docker_base_host_command_sh: /usr/bin/env sh
+    devture_systemd_docker_base_systemd_unit_home_path: /root
+    devture_systemd_docker_base_container_stop_grace_time_seconds: 45
+    devture_systemd_docker_base_container_cleanup_timeout_seconds: 30
+    devture_systemd_docker_base_container_cleanup_retry_delay_seconds: 1
+    minimal_flags:
+      - disable-admin-console
+      - enable-registration
+      - enable-login-with-password
+      - disable-email-verification
+      - enable-secure-session-cookies
+      - disable-telemetry
+  tasks:
+    - name: Load the role defaults
+      ansible.builtin.include_role:
+        name: "{{ penpot_role }}"
+        tasks_from: validate_config
+        public: true
+
+    - name: Check the flags of the minimal fixture
+      ansible.builtin.assert:
+        that:
+          - penpot_flags == minimal_flags
+
+    - name: Check the flags with registration and password login off
+      vars:
+        penpot_registration_enabled: false
+        penpot_login_with_password_enabled: false
+      ansible.builtin.assert:
+        that:
+          - penpot_flags == [
+              'disable-admin-console',
+              'disable-registration',
+              'disable-login-with-password',
+              'disable-email-verification',
+              'enable-secure-session-cookies',
+              'disable-telemetry']
+
+    - name: Check the flags with OIDC and without OIDC registration
+      vars:
+        penpot_oidc_enabled: true
+      ansible.builtin.assert:
+        that:
+          - penpot_flags == minimal_flags + ['enable-login-with-oidc']
+
+    - name: Check the flags with OIDC and OIDC registration
+      vars:
+        penpot_oidc_enabled: true
+        penpot_oidc_registration_enabled: true
+      ansible.builtin.assert:
+        that:
+          - penpot_flags == minimal_flags + ['enable-login-with-oidc', 'enable-oidc-registration']
+
+    - name: Check that OIDC registration alone adds nothing
+      vars:
+        penpot_oidc_registration_enabled: true
+      ansible.builtin.assert:
+        that:
+          - penpot_flags == minimal_flags
+
+    - name: Check the flags with SMTP (email verification follows SMTP)
+      vars:
+        penpot_smtp_enabled: true
+      ansible.builtin.assert:
+        that:
+          - penpot_flags == [
+              'disable-admin-console',
+              'enable-registration',
+              'enable-login-with-password',
+              'enable-email-verification',
+              'enable-secure-session-cookies',
+              'disable-telemetry',
+              'enable-smtp']
+
+    - name: Check the flags with the plain-HTTP scheme (secure cookies follow the scheme)
+      vars:
+        penpot_scheme: http
+      ansible.builtin.assert:
+        that:
+          - penpot_flags == [
+              'disable-admin-console',
+              'enable-registration',
+              'enable-login-with-password',
+              'disable-email-verification',
+              'disable-secure-session-cookies',
+              'disable-telemetry']
+          - penpot_public_uri == 'http://penpot.example.com'
+
+    - name: Check the flags with prepl and telemetry on
+      vars:
+        penpot_prepl_server_enabled: true
+        penpot_telemetry_enabled: true
+      ansible.builtin.assert:
+        that:
+          - penpot_flags == [
+              'disable-admin-console',
+              'enable-registration',
+              'enable-login-with-password',
+              'disable-email-verification',
+              'enable-secure-session-cookies',
+              'enable-telemetry',
+              'enable-prepl-server']
+
+    - name: Check that custom and auto flags arrive last, in that order
+      vars:
+        penpot_flags_auto: [enable-auto-flag]
+        penpot_flags_custom: [enable-custom-flag, disable-onboarding]
+      ansible.builtin.assert:
+        that:
+          - penpot_flags == minimal_flags + ['enable-auto-flag', 'enable-custom-flag', 'disable-onboarding']
+
+    - name: Check the public URI and the database URI
+      ansible.builtin.assert:
+        that:
+          - penpot_public_uri == 'https://penpot.example.com'
+          - penpot_database_uri == 'postgresql://mash-postgres:5432/penpot'
+          - "'fixture-db-user' not in penpot_database_uri"
+
+    - name: Check the Valkey URI without a password
+      ansible.builtin.assert:
+        that:
+          - penpot_redis_uri == 'redis://mash-valkey:6379/0'
+
+    - name: Check the Valkey URI with a password that needs URL encoding
+      vars:
+        penpot_redis_password: "{{ ['fixture', '@', '/', ':', '#', ' ', '1'] | join }}"
+      ansible.builtin.assert:
+        that:
+          - penpot_redis_uri == 'redis://:fixture%40%2F%3A%23%201@mash-valkey:6379/0'
+
+    - name: Check the Valkey URI with another port and database
+      vars:
+        penpot_redis_port: 6380
+        penpot_redis_database: 3
+      ansible.builtin.assert:
+        that:
+          - penpot_redis_uri == 'redis://mash-valkey:6380/3'
+
+    - name: Check the image names
+      ansible.builtin.assert:
+        that:
+          - penpot_version == '2.20.0'
+          - penpot_backend_container_image == 'docker.io/penpotapp/backend:2.20.0'
+          - penpot_exporter_container_image == 'docker.io/penpotapp/exporter:2.20.0'
+          - penpot_frontend_container_image == 'docker.io/penpotapp/frontend:2.20.0'
+
+    - name: Check the derived paths and identifiers
+      ansible.builtin.assert:
+        that:
+          - penpot_backend_identifier == 'mash-penpot-backend'
+          - penpot_exporter_identifier == 'mash-penpot-exporter'
+          - penpot_frontend_identifier == 'mash-penpot-frontend'
+          - penpot_backend_base_path == '/mash/penpot/backend'
+          - penpot_exporter_base_path == '/mash/penpot/exporter'
+          - penpot_frontend_base_path == '/mash/penpot/frontend'
+          - penpot_assets_path == '/mash/penpot/assets'
+          - penpot_container_network == 'mash-penpot'
+          - penpot_backend_container_network == 'mash-penpot'
+          - penpot_exporter_container_network == 'mash-penpot'
+          - penpot_frontend_container_network == 'mash-penpot'
+          - penpot_backend_container_http_port == 6060
+          - penpot_exporter_container_http_port == 6061
+          - penpot_frontend_container_http_port == 8080
+
+    - name: Check the internal URIs
+      ansible.builtin.assert:
+        that:
+          - penpot_exporter_internal_uri == 'http://mash-penpot-frontend:8080'
+          - penpot_frontend_backend_uri == 'http://mash-penpot-backend:6060'
+          - penpot_frontend_exporter_uri == 'http://mash-penpot-exporter:6061'
+
+    - name: Check the systemd dependencies
+      ansible.builtin.assert:
+        that:
+          - penpot_backend_systemd_required_services_list == ['docker.service']
+          - penpot_exporter_systemd_required_services_list == ['docker.service']
+          - penpot_frontend_systemd_required_services_list
+            == ['docker.service', 'mash-penpot-backend.service', 'mash-penpot-exporter.service']
+
+    - name: Check the Traefik defaults of the frontend
+      ansible.builtin.assert:
+        that:
+          - penpot_frontend_container_labels_traefik_rule == 'Host(`penpot.example.com`)'
+          - penpot_frontend_container_labels_traefik_tls
+          - penpot_frontend_container_labels_traefik_docker_network == 'mash-penpot'
+
+    - name: Check that TLS follows the Traefik entrypoint
+      vars:
+        penpot_frontend_container_labels_traefik_entrypoints: web
+      ansible.builtin.assert:
+        that:
+          - not penpot_frontend_container_labels_traefik_tls
+
+    - name: Check the SSRF allowlist is empty by default
+      ansible.builtin.assert:
+        that:
+          - penpot_ssrf_allowed_hosts == []
+
+    - name: Check the asset paths inside the containers
+      ansible.builtin.assert:
+        that:
+          - penpot_backend_container_assets_path == '/opt/data/assets'
+          - penpot_frontend_container_assets_path == '/opt/data/assets'
+
+    - name: Check the cleanup commands name their own container
+      ansible.builtin.assert:
+        that:
+          - "'stop -t 45 mash-penpot-backend ' in penpot_backend_container_cleanup_command"
+          - "'stop -t 45 mash-penpot-exporter ' in penpot_exporter_container_cleanup_command"
+          - "'stop -t 45 mash-penpot-frontend ' in penpot_frontend_container_cleanup_command"
+
+    # The env files, rendered the way the install tasks render them. The templates must be
+    # independent of anything but the role variables.
+    - name: Check the backend env file of the minimal fixture
+      vars:
+        env: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/env_backend.j2') }}"
+        lines: "{{ env.splitlines() }}"
+      ansible.builtin.assert:
+        that:
+          - "'PENPOT_FLAGS=' ~ (minimal_flags | join(' ')) in lines"
+          - "'PENPOT_PUBLIC_URI=https://penpot.example.com' in lines"
+          - "'PENPOT_SECRET_KEY=fixture-secret-key' in lines"
+          - "'PENPOT_HTTP_SERVER_MAX_BODY_SIZE=367001600' in lines"
+          - "'PENPOT_HTTP_SERVER_MAX_MULTIPART_BODY_SIZE=367001600' in lines"
+          - "'PENPOT_DATABASE_URI=postgresql://mash-postgres:5432/penpot' in lines"
+          - "'PENPOT_DATABASE_USERNAME=fixture-db-user' in lines"
+          - "'PENPOT_DATABASE_PASSWORD=fixture-database-password' in lines"
+          - "'PENPOT_REDIS_URI=redis://mash-valkey:6379/0' in lines"
+          - "'PENPOT_OBJECTS_STORAGE_BACKEND=fs' in lines"
+          - "'PENPOT_OBJECTS_STORAGE_FS_DIRECTORY=/opt/data/assets' in lines"
+          - "'PENPOT_TELEMETRY_ENABLED=false' in lines"
+          - "'disable-admin-console' in (lines | select('match', '^PENPOT_FLAGS=') | first).split('=')[1].split(' ')"
+          - "'disable-telemetry' in (lines | select('match', '^PENPOT_FLAGS=') | first).split('=')[1].split(' ')"
+          # Nothing optional leaks into the minimal render.
+          - lines | select('match', '^(PENPOT_EXPORTER_SHARED_KEY|PENPOT_SSRF_ALLOWED_HOSTS|JAVA_OPTS)=') | list | length == 0
+          - lines | select('match', '^PENPOT_(OIDC|SMTP)_') | list | length == 0
+          # Every entry is KEY=value on its own line: no blank line before the last one, no quotes.
+          - lines[:-1] | reject('match', '^[A-Z_]+=[^\s"\']') | list | length == 0
+
+    - name: Check the backend env file with a shared key and the master key
+      vars:
+        penpot_exporter_shared_key: fixture-shared-key
+        env: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/env_backend.j2') }}"
+        lines: "{{ env.splitlines() }}"
+      ansible.builtin.assert:
+        that:
+          - "'PENPOT_EXPORTER_SHARED_KEY=fixture-shared-key' in lines"
+          - "'PENPOT_SECRET_KEY=fixture-secret-key' in lines"
+
+    - name: Check the backend env file with telemetry on
+      vars:
+        penpot_telemetry_enabled: true
+        env: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/env_backend.j2') }}"
+        lines: "{{ env.splitlines() }}"
+      ansible.builtin.assert:
+        that:
+          - "'PENPOT_TELEMETRY_ENABLED=true' in lines"
+          - "'PENPOT_FLAGS=' ~ (penpot_flags | join(' ')) in lines"
+
+    - name: Check the backend env file with the SSRF allowlist and Java options
+      vars:
+        penpot_ssrf_allowed_hosts_custom: [idp.example.com, auth.example.com]
+        penpot_backend_java_opts: -Xmx2g -Xms512m
+        env: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/env_backend.j2') }}"
+        lines: "{{ env.splitlines() }}"
+      ansible.builtin.assert:
+        that:
+          - "'PENPOT_SSRF_ALLOWED_HOSTS=idp.example.com auth.example.com' in lines"
+          - "'JAVA_OPTS=-Xmx2g -Xms512m' in lines"
+
+    - name: Check the backend env file with the SSRF allowlist from the automatic list
+      vars:
+        penpot_ssrf_allowed_hosts_auto: [idp.example.com]
+        env: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/env_backend.j2') }}"
+        lines: "{{ env.splitlines() }}"
+      ansible.builtin.assert:
+        that:
+          - "'PENPOT_SSRF_ALLOWED_HOSTS=idp.example.com' in lines"
+
+    - name: Check the backend env file with OIDC and a base URI only
+      vars:
+        penpot_oidc_enabled: true
+        penpot_oidc_client_id: fixture-client-id
+        penpot_oidc_client_secret: fixture-client-secret
+        penpot_oidc_base_uri: https://idp.example.com/
+        env: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/env_backend.j2') }}"
+        lines: "{{ env.splitlines() }}"
+      ansible.builtin.assert:
+        that:
+          - "'PENPOT_OIDC_CLIENT_ID=fixture-client-id' in lines"
+          - "'PENPOT_OIDC_CLIENT_SECRET=fixture-client-secret' in lines"
+          - "'PENPOT_OIDC_BASE_URI=https://idp.example.com/' in lines"
+          - "'PENPOT_FLAGS=' ~ (minimal_flags | join(' ')) ~ ' enable-login-with-oidc' in lines"
+          # Each optional setting is absent when it is not set.
+          - lines | select('match', '^PENPOT_OIDC_(AUTH_URI|TOKEN_URI|USER_URI|JWKS_URI|SCOPES|NAME)=') | list | length == 0
+
+    - name: Check the backend env file with OIDC, a base URI, the endpoint URIs and the scopes
+      vars:
+        penpot_oidc_enabled: true
+        penpot_oidc_client_id: fixture-client-id
+        penpot_oidc_client_secret: fixture-client-secret
+        penpot_oidc_base_uri: https://idp.example.com/realms/example/
+        penpot_oidc_auth_uri: https://idp.example.com/authorize
+        penpot_oidc_token_uri: https://idp.example.com/token
+        penpot_oidc_user_uri: https://idp.example.com/userinfo
+        penpot_oidc_jwks_uri: https://idp.example.com/jwks
+        penpot_oidc_scopes: [openid, profile, email, groups]
+        env: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/env_backend.j2') }}"
+        lines: "{{ env.splitlines() }}"
+      ansible.builtin.assert:
+        that:
+          - "'PENPOT_OIDC_AUTH_URI=https://idp.example.com/authorize' in lines"
+          - "'PENPOT_OIDC_TOKEN_URI=https://idp.example.com/token' in lines"
+          - "'PENPOT_OIDC_USER_URI=https://idp.example.com/userinfo' in lines"
+          - "'PENPOT_OIDC_JWKS_URI=https://idp.example.com/jwks' in lines"
+          - "'PENPOT_OIDC_SCOPES=openid profile email groups' in lines"
+          # The endpoint URIs are additions: the base URI is passed with them.
+          - "'PENPOT_OIDC_BASE_URI=https://idp.example.com/realms/example/' in lines"
+          - lines | select('match', '^PENPOT_OIDC_BASE_URI=') | list | length == 1
+
+    - name: Check that the OIDC settings stay out of the backend env file when OIDC is off
+      vars:
+        penpot_oidc_client_id: fixture-client-id
+        penpot_oidc_client_secret: fixture-client-secret
+        penpot_oidc_base_uri: https://idp.example.com/
+        penpot_oidc_name: Example ID
+        penpot_oidc_scopes: [openid]
+        env: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/env_backend.j2') }}"
+        lines: "{{ env.splitlines() }}"
+      ansible.builtin.assert:
+        that:
+          - lines | select('match', '^PENPOT_OIDC_') | list | length == 0
+          - "'fixture-client-secret' not in env"
+
+    - name: Check the backend env file with SMTP and every setting
+      vars:
+        penpot_smtp_enabled: true
+        penpot_smtp_host: smtp.example.com
+        penpot_smtp_port: 465
+        penpot_smtp_username: fixture-smtp-user
+        penpot_smtp_password: fixture-smtp-password
+        penpot_smtp_tls: false
+        penpot_smtp_ssl: true
+        penpot_smtp_default_from: Penpot <penpot@example.com>
+        penpot_smtp_default_reply_to: Support <support@example.com>
+        env: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/env_backend.j2') }}"
+        lines: "{{ env.splitlines() }}"
+      ansible.builtin.assert:
+        that:
+          - "'PENPOT_SMTP_HOST=smtp.example.com' in lines"
+          - "'PENPOT_SMTP_PORT=465' in lines"
+          - "'PENPOT_SMTP_USERNAME=fixture-smtp-user' in lines"
+          - "'PENPOT_SMTP_PASSWORD=fixture-smtp-password' in lines"
+          - "'PENPOT_SMTP_TLS=false' in lines"
+          - "'PENPOT_SMTP_SSL=true' in lines"
+          - "'PENPOT_SMTP_DEFAULT_FROM=Penpot <penpot@example.com>' in lines"
+          - "'PENPOT_SMTP_DEFAULT_REPLY_TO=Support <support@example.com>' in lines"
+          - "'PENPOT_FLAGS=' ~ (penpot_flags | join(' ')) in lines"
+
+    - name: Check the backend env file with SMTP and no credentials
+      vars:
+        penpot_smtp_enabled: true
+        penpot_smtp_host: smtp.example.com
+        penpot_smtp_default_from: penpot@example.com
+        env: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/env_backend.j2') }}"
+        lines: "{{ env.splitlines() }}"
+      ansible.builtin.assert:
+        that:
+          - "'PENPOT_SMTP_HOST=smtp.example.com' in lines"
+          - "'PENPOT_SMTP_PORT=587' in lines"
+          - "'PENPOT_SMTP_TLS=true' in lines"
+          - "'PENPOT_SMTP_SSL=false' in lines"
+          - "'PENPOT_SMTP_DEFAULT_REPLY_TO=penpot@example.com' in lines"
+          - lines | select('match', '^PENPOT_SMTP_(USERNAME|PASSWORD)=') | list | length == 0
+
+    - name: Check the backend env file with additional variables
+      vars:
+        penpot_backend_environment_variables_additional_variables: |
+          PENPOT_FOO=backend-extra
+          PENPOT_BAR=backend-extra-2
+        env: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/env_backend.j2') }}"
+        lines: "{{ env.splitlines() }}"
+      ansible.builtin.assert:
+        that:
+          - "'PENPOT_FOO=backend-extra' in lines"
+          - "'PENPOT_BAR=backend-extra-2' in lines"
+
+    - name: Check the exporter env file with the master key
+      vars:
+        env: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/env_exporter.j2') }}"
+        lines: "{{ env.splitlines() }}"
+      ansible.builtin.assert:
+        that:
+          - "'PENPOT_FLAGS=' ~ (minimal_flags | join(' ')) in lines"
+          - "'PENPOT_PUBLIC_URI=https://penpot.example.com' in lines"
+          - "'PENPOT_INTERNAL_URI=http://mash-penpot-frontend:8080' in lines"
+          - "'PENPOT_REDIS_URI=redis://mash-valkey:6379/0' in lines"
+          - "'PENPOT_SECRET_KEY=fixture-secret-key' in lines"
+          - lines | select('match', '^PENPOT_(SECRET_KEY|EXPORTER_SHARED_KEY)=') | list | length == 1
+          - "'fixture-database-password' not in env"
+          - lines | select('match', '^PENPOT_DATABASE_') | list | length == 0
+
+    - name: Check the exporter env file with a shared key
+      vars:
+        penpot_exporter_shared_key: fixture-shared-key
+        env: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/env_exporter.j2') }}"
+        lines: "{{ env.splitlines() }}"
+      ansible.builtin.assert:
+        that:
+          - "'PENPOT_EXPORTER_SHARED_KEY=fixture-shared-key' in lines"
+          - lines | select('match', '^PENPOT_(SECRET_KEY|EXPORTER_SHARED_KEY)=') | list | length == 1
+          - "'fixture-secret-key' not in env"
+
+    - name: Check the exporter env file with additional variables
+      vars:
+        penpot_exporter_environment_variables_additional_variables: PENPOT_FOO=exporter-extra
+        env: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/env_exporter.j2') }}"
+        lines: "{{ env.splitlines() }}"
+      ansible.builtin.assert:
+        that:
+          - "'PENPOT_FOO=exporter-extra' in lines"
+
+    - name: Check the frontend env file of the minimal fixture
+      vars:
+        env: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/env_frontend.j2') }}"
+        lines: "{{ env.splitlines() }}"
+      ansible.builtin.assert:
+        that:
+          - "'PENPOT_FLAGS=' ~ (minimal_flags | join(' ')) in lines"
+          - "'PENPOT_PUBLIC_URI=https://penpot.example.com' in lines"
+          - "'PENPOT_BACKEND_URI=http://mash-penpot-backend:6060' in lines"
+          - "'PENPOT_EXPORTER_URI=http://mash-penpot-exporter:6061' in lines"
+          - "'PENPOT_HTTP_SERVER_MAX_BODY_SIZE=367001600' in lines"
+          - lines | select('match', '^PENPOT_(OIDC_NAME|HTTP_SERVER_WORKER_PROCESSES|HTTP_SERVER_WORKER_CONNECTIONS|DISABLE_IPV6_LISTEN)=') | list | length == 0
+          - lines[:-1] | reject('match', '^[A-Z_]+=[^\s"\']') | list | length == 0
+
+    - name: Check that no secret reaches the frontend env file
+      vars:
+        penpot_exporter_shared_key: fixture-shared-key
+        penpot_redis_password: fixture-valkey-password
+        penpot_oidc_enabled: true
+        penpot_oidc_client_id: fixture-client-id
+        penpot_oidc_client_secret: fixture-client-secret
+        penpot_oidc_base_uri: https://idp.example.com/
+        penpot_oidc_name: Example ID
+        penpot_smtp_enabled: true
+        penpot_smtp_host: smtp.example.com
+        penpot_smtp_default_from: penpot@example.com
+        penpot_smtp_username: fixture-smtp-user
+        penpot_smtp_password: fixture-smtp-password
+        env: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/env_frontend.j2') }}"
+        lines: "{{ env.splitlines() }}"
+      ansible.builtin.assert:
+        that:
+          - "'fixture-secret-key' not in env"
+          - "'fixture-shared-key' not in env"
+          - "'fixture-database-password' not in env"
+          - "'fixture-valkey-password' not in env"
+          - "'fixture-client-secret' not in env"
+          - "'fixture-smtp-password' not in env"
+          - lines | select('match', '^PENPOT_(SECRET_KEY|EXPORTER_SHARED_KEY|DATABASE_|REDIS_URI|OIDC_CLIENT|SMTP_)') | list | length == 0
+          - "'PENPOT_OIDC_NAME=Example ID' in lines"
+          - "'PENPOT_FLAGS=' ~ (penpot_flags | join(' ')) in lines"
+
+    - name: Check that the OIDC button label needs OIDC and a name
+      vars:
+        env_oidc_off_with_name: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/env_frontend.j2') }}"
+        penpot_oidc_name: Example ID
+      ansible.builtin.assert:
+        that:
+          - env_oidc_off_with_name.splitlines() | select('match', '^PENPOT_OIDC_NAME=') | list | length == 0
+
+    - name: Check that OIDC without a name sets no button label
+      vars:
+        penpot_oidc_enabled: true
+        env: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/env_frontend.j2') }}"
+      ansible.builtin.assert:
+        that:
+          - env.splitlines() | select('match', '^PENPOT_OIDC_NAME=') | list | length == 0
+
+    - name: Check the frontend env file with workers, IPv6 off and additional variables
+      vars:
+        penpot_frontend_http_server_worker_processes: 2
+        penpot_frontend_http_server_worker_connections: 2048
+        penpot_frontend_ipv6_listen_enabled: false
+        penpot_frontend_environment_variables_additional_variables: PENPOT_FOO=frontend-extra
+        env: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/env_frontend.j2') }}"
+        lines: "{{ env.splitlines() }}"
+      ansible.builtin.assert:
+        that:
+          - "'PENPOT_HTTP_SERVER_WORKER_PROCESSES=2' in lines"
+          - "'PENPOT_HTTP_SERVER_WORKER_CONNECTIONS=2048' in lines"
+          - "'PENPOT_DISABLE_IPV6_LISTEN=true' in lines"
+          - "'PENPOT_FOO=frontend-extra' in lines"
+
+    - name: Check that every env file carries the same flags line
+      vars:
+        flags_line: "PENPOT_FLAGS={{ penpot_flags | join(' ') }}"
+        backend_lines: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/env_backend.j2').splitlines() }}"
+        exporter_lines: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/env_exporter.j2').splitlines() }}"
+        frontend_lines: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/env_frontend.j2').splitlines() }}"
+        penpot_flags_custom: [enable-custom-flag]
+      ansible.builtin.assert:
+        that:
+          - flags_line in backend_lines
+          - flags_line in exporter_lines
+          - flags_line in frontend_lines
+          - "'enable-custom-flag' in flags_line"
+          - "'disable-admin-console' in flags_line"
+          - "'disable-telemetry' in flags_line"
+
+    # The systemd units and the frontend labels, rendered the way the install tasks render them.
+    # `unit_args` holds the trimmed lines of the unit with the trailing line continuation removed.
+    - name: Check what every unit of the minimal fixture contains
+      vars:
+        unit: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/systemd/penpot-' ~ item ~ '.service.j2') }}"
+        unit_args: '{{ unit.splitlines() | map("trim") | map("replace", " %c" | format(92), "") | list }}'
+        identifier: "{{ lookup('ansible.builtin.vars', 'penpot_' ~ item ~ '_identifier') }}"
+        base_path: "{{ lookup('ansible.builtin.vars', 'penpot_' ~ item ~ '_base_path') }}"
+      ansible.builtin.assert:
+        that:
+          - "'Description=Penpot ' ~ item ~ ' (' ~ identifier ~ ')' in unit_args"
+          - "'Requires=docker.service' in unit_args"
+          - "'After=docker.service' in unit_args"
+          - "'DefaultDependencies=no' in unit_args"
+          - unit_args | select('match', '^Wants=') | list | length == 0
+          - "'Environment=\"HOME=/root\"' in unit_args"
+          - "'--name=' ~ identifier in unit_args"
+          - "'--rm' in unit_args"
+          - "'--log-driver=none' in unit_args"
+          - "'--user=999:988' in unit_args"
+          - "'--cap-drop=ALL' in unit_args"
+          - "'--network=mash-penpot' in unit_args"
+          - "'--env-file=' ~ base_path ~ '/env' in unit_args"
+          - unit_args | select('match', '^--cap-add') | list | length == 0
+          - unit_args | select('match', '^--read-only') | list | length == 0
+          # Nothing is published by default, and the unit has no labels file except the frontend's.
+          - unit_args | select('match', '^(-p|--publish)( |=)') | list | length == 0
+          - "'ExecStart=/usr/bin/env docker start --attach ' ~ identifier in unit_args"
+          - '"ExecStop=-/usr/bin/env sh -c ''/usr/bin/env docker stop -t 45 " ~ identifier ~ " 2>/dev/null || true''" in unit_args'
+          - '"ExecStop=-/usr/bin/env sh -c ''/usr/bin/env docker rm " ~ identifier ~ " 2>/dev/null || true''" in unit_args'
+          - "'SyslogIdentifier=' ~ identifier in unit_args"
+          - "'WantedBy=multi-user.target' in unit_args"
+          - unit_args | select('match', '^ExecStartPre=.* network connect ') | list | length == 0
+          # The unit runs the image without a command of its own.
+          - "'docker.io/penpotapp/' ~ item ~ ':2.20.0' in unit_args"
+          # No secret, however it is set, appears in a unit.
+          - "'fixture-' not in unit"
+      loop: [backend, exporter, frontend]
+
+    - name: Check that no secret reaches any unit even when every secret is set
+      vars:
+        penpot_exporter_shared_key: fixture-shared-key
+        penpot_redis_password: fixture-valkey-password
+        penpot_oidc_enabled: true
+        penpot_oidc_client_id: fixture-client-id
+        penpot_oidc_client_secret: fixture-client-secret
+        penpot_oidc_base_uri: https://idp.example.com/
+        penpot_smtp_enabled: true
+        penpot_smtp_host: smtp.example.com
+        penpot_smtp_default_from: penpot@example.com
+        penpot_smtp_username: fixture-smtp-user
+        penpot_smtp_password: fixture-smtp-password
+        unit: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/systemd/penpot-' ~ item ~ '.service.j2') }}"
+      ansible.builtin.assert:
+        that:
+          - "'fixture-' not in unit"
+      loop: [backend, exporter, frontend]
+
+    - name: Check the mounts of the backend unit
+      vars:
+        unit: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/systemd/penpot-backend.service.j2') }}"
+        unit_args: '{{ unit.splitlines() | map("trim") | map("replace", " %c" | format(92), "") | list }}'
+      ansible.builtin.assert:
+        that:
+          - "'--mount type=bind,src=/mash/penpot/assets,dst=/opt/data/assets' in unit_args"
+          - unit_args | select('match', '^--mount ') | list | length == 1
+          - unit_args | select('match', '^--group-add') | list | length == 0
+          - unit_args | select('match', '^--label-file') | list | length == 0
+
+    - name: Check that the exporter unit mounts nothing
+      vars:
+        unit: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/systemd/penpot-exporter.service.j2') }}"
+        unit_args: '{{ unit.splitlines() | map("trim") | map("replace", " %c" | format(92), "") | list }}'
+      ansible.builtin.assert:
+        that:
+          - unit_args | select('match', '^--mount') | list | length == 0
+          - "'/mash/penpot/assets' not in unit"
+          - unit_args | select('match', '^--group-add') | list | length == 0
+          - unit_args | select('match', '^--label-file') | list | length == 0
+
+    - name: Check the frontend unit of the minimal fixture
+      vars:
+        unit: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/systemd/penpot-frontend.service.j2') }}"
+        unit_args: '{{ unit.splitlines() | map("trim") | map("replace", " %c" | format(92), "") | list }}'
+      ansible.builtin.assert:
+        that:
+          - "'Requires=mash-penpot-backend.service' in unit_args"
+          - "'After=mash-penpot-backend.service' in unit_args"
+          - "'Requires=mash-penpot-exporter.service' in unit_args"
+          - "'After=mash-penpot-exporter.service' in unit_args"
+          - "'--group-add=0' in unit_args"
+          - "'--label-file=/mash/penpot/frontend/labels' in unit_args"
+          - "'--mount type=bind,src=/mash/penpot/assets,dst=/opt/data/assets,ro' in unit_args"
+          - unit_args | select('match', '^--mount ') | list | length == 1
+
+    - name: Check the units with a published port, extra arguments and extra systemd services
+      vars:
+        penpot_frontend_container_http_host_bind_port: 127.0.0.1:9001
+        penpot_backend_container_extra_arguments_custom: [--memory=2g, --cpus=2]
+        penpot_exporter_container_extra_arguments_custom: [--memory=1g]
+        penpot_frontend_container_extra_arguments_custom: [--memory=256m]
+        penpot_backend_systemd_required_services_list_custom: [mash-postgres.service]
+        penpot_exporter_systemd_required_services_list_custom: [mash-valkey.service]
+        penpot_frontend_systemd_required_services_list_custom: [mash-traefik.service]
+        penpot_backend_systemd_wanted_services_list_custom: [mash-valkey.service]
+        penpot_exporter_systemd_wanted_services_list_custom: [mash-postgres.service]
+        penpot_frontend_systemd_wanted_services_list_custom: [mash-valkey.service, mash-postgres.service]
+        backend: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/systemd/penpot-backend.service.j2').splitlines() | map('trim') | list }}"
+        exporter: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/systemd/penpot-exporter.service.j2').splitlines() | map('trim') | list }}"
+        frontend: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/systemd/penpot-frontend.service.j2').splitlines() | map('trim') | list }}"
+      ansible.builtin.assert:
+        that:
+          # Only the frontend can publish a port, and only when its bind port is set.
+          - "'-p 127.0.0.1:9001:8080 \\\\' in frontend"
+          - frontend | select('match', '^-p ') | list | length == 1
+          - backend | select('match', '^-p ') | list | length == 0
+          - exporter | select('match', '^-p ') | list | length == 0
+          - "'--memory=2g \\\\' in backend"
+          - "'--cpus=2 \\\\' in backend"
+          - "'--memory=1g \\\\' in exporter"
+          - "'--memory=256m \\\\' in frontend"
+          - "'--memory=1g \\\\' not in backend"
+          - "'Requires=mash-postgres.service' in backend"
+          - "'After=mash-postgres.service' in backend"
+          - "'Wants=mash-valkey.service' in backend"
+          - "'Requires=mash-valkey.service' in exporter"
+          - "'After=mash-valkey.service' in exporter"
+          - "'Wants=mash-postgres.service' in exporter"
+          - "'Requires=mash-traefik.service' in frontend"
+          - "'After=mash-traefik.service' in frontend"
+          - "'Requires=mash-penpot-backend.service' in frontend"
+          - "'Requires=mash-penpot-exporter.service' in frontend"
+          - "'Wants=mash-valkey.service' in frontend"
+          - "'Wants=mash-postgres.service' in frontend"
+          # A wanted service is not a required one.
+          - "'Requires=mash-valkey.service' not in backend"
+          - "'After=mash-valkey.service' not in backend"
+
+    - name: Check one network connect line per additional network
+      vars:
+        penpot_backend_container_additional_networks_custom: [mash-postgres, mash-valkey]
+        penpot_exporter_container_additional_networks_custom: [mash-valkey]
+        penpot_frontend_container_additional_networks_custom: [mash-traefik]
+        backend: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/systemd/penpot-backend.service.j2').splitlines() | map('trim') | list }}"
+        exporter: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/systemd/penpot-exporter.service.j2').splitlines() | map('trim') | list }}"
+        frontend: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/systemd/penpot-frontend.service.j2').splitlines() | map('trim') | list }}"
+      ansible.builtin.assert:
+        that:
+          - "'ExecStartPre=/usr/bin/env docker network connect mash-postgres mash-penpot-backend' in backend"
+          - "'ExecStartPre=/usr/bin/env docker network connect mash-valkey mash-penpot-backend' in backend"
+          - backend | select('match', '^ExecStartPre=.* network connect ') | list | length == 2
+          - "'ExecStartPre=/usr/bin/env docker network connect mash-valkey mash-penpot-exporter' in exporter"
+          - exporter | select('match', '^ExecStartPre=.* network connect ') | list | length == 1
+          - "'ExecStartPre=/usr/bin/env docker network connect mash-traefik mash-penpot-frontend' in frontend"
+          - frontend | select('match', '^ExecStartPre=.* network connect ') | list | length == 1
+
+    - name: Check the frontend labels of the minimal fixture
+      vars:
+        labels: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/labels_frontend.j2') }}"
+        lines: "{{ labels.splitlines() | select | list }}"
+      ansible.builtin.assert:
+        that:
+          - "'traefik.enable=true' in lines"
+          - "'traefik.docker.network=mash-penpot' in lines"
+          - "'traefik.http.routers.mash-penpot-frontend.rule=Host(`penpot.example.com`)' in lines"
+          - "'traefik.http.routers.mash-penpot-frontend.service=mash-penpot-frontend' in lines"
+          - "'traefik.http.routers.mash-penpot-frontend.entrypoints=web-secure' in lines"
+          - "'traefik.http.routers.mash-penpot-frontend.tls=true' in lines"
+          - "'traefik.http.routers.mash-penpot-frontend.tls.certResolver=default' in lines"
+          - "'traefik.http.services.mash-penpot-frontend.loadbalancer.server.port=8080' in lines"
+          # No priority, middleware or header label without a reason.
+          - lines | select('search', '(priority|middlewares)') | list | length == 0
+          - lines | length == 8
+
+    - name: Check the frontend labels with a priority, headers, plain HTTP and extra labels
+      vars:
+        penpot_frontend_container_labels_traefik_entrypoints: web
+        penpot_frontend_container_labels_traefik_priority: 5
+        penpot_frontend_container_labels_traefik_additional_request_headers_custom:
+          X-Example-Request: one
+        penpot_frontend_container_labels_traefik_additional_response_headers_custom:
+          X-Example-Response: two
+        penpot_frontend_container_labels_additional_labels_custom:
+          - com.example.label=extra
+          - com.example.other=extra-2
+        labels: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/labels_frontend.j2') }}"
+        lines: "{{ labels.splitlines() | select | list }}"
+      ansible.builtin.assert:
+        that:
+          - "'traefik.http.routers.mash-penpot-frontend.entrypoints=web' in lines"
+          - "'traefik.http.routers.mash-penpot-frontend.tls=false' in lines"
+          - lines | select('search', 'tls.certResolver') | list | length == 0
+          - "'traefik.http.routers.mash-penpot-frontend.priority=5' in lines"
+          - "'traefik.http.middlewares.mash-penpot-frontend-add-request-headers.headers.customrequestheaders.X-Example-Request=one' in lines"
+          - "'traefik.http.middlewares.mash-penpot-frontend-add-response-headers.headers.customresponseheaders.X-Example-Response=two' in lines"
+          - "'traefik.http.routers.mash-penpot-frontend.middlewares=mash-penpot-frontend-add-request-headers,mash-penpot-frontend-add-response-headers' in lines"
+          - "'com.example.label=extra' in lines"
+          - "'com.example.other=extra-2' in lines"
+
+    - name: Check the frontend labels with another hostname and no Docker network
+      vars:
+        penpot_frontend_container_labels_traefik_hostname: design.example.com
+        penpot_frontend_container_labels_traefik_docker_network: ""
+        labels: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/labels_frontend.j2') }}"
+        lines: "{{ labels.splitlines() | select | list }}"
+      ansible.builtin.assert:
+        that:
+          - "'traefik.http.routers.mash-penpot-frontend.rule=Host(`design.example.com`)' in lines"
+          - lines | select('match', '^traefik.docker.network=') | list | length == 0
+
+    - name: Check that disabled Traefik labels switch Traefik off and keep the extra labels
+      vars:
+        penpot_frontend_container_labels_traefik_enabled: false
+        penpot_frontend_container_labels_additional_labels_custom: [com.example.label=extra]
+        labels: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/labels_frontend.j2') }}"
+        lines: "{{ labels.splitlines() | select | list }}"
+      ansible.builtin.assert:
+        that:
+          - lines == ['com.example.label=extra']
+
+    - name: Check that disabled Traefik labels without extra labels leave no label at all
+      vars:
+        penpot_frontend_container_labels_traefik_enabled: false
+        labels: "{{ lookup('ansible.builtin.template', penpot_role ~ '/templates/labels_frontend.j2') }}"
+      ansible.builtin.assert:
+        that:
+          - labels.splitlines() | select | list | length == 0
+
+    - name: Accept OIDC with only a base URI
+      vars:
+        penpot_oidc_enabled: true
+        penpot_oidc_client_id: fixture-client-id
+        penpot_oidc_client_secret: fixture-client-secret
+        penpot_oidc_base_uri: https://idp.example.com/
+      ansible.builtin.include_tasks: "{{ penpot_role }}/tasks/validate_config.yml"
+
+    - name: Accept OIDC with a base URI and the three endpoint URIs
+      vars:
+        penpot_oidc_enabled: true
+        penpot_oidc_client_id: fixture-client-id
+        penpot_oidc_client_secret: fixture-client-secret
+        penpot_oidc_base_uri: https://idp.example.com/realms/example/
+        penpot_oidc_auth_uri: https://idp.example.com/authorize
+        penpot_oidc_token_uri: https://idp.example.com/token
+        penpot_oidc_user_uri: https://idp.example.com/userinfo
+      ansible.builtin.include_tasks: "{{ penpot_role }}/tasks/validate_config.yml"
+
+    - name: Accept SMTP with a host and a sender address
+      vars:
+        penpot_smtp_enabled: true
+        penpot_smtp_host: smtp.example.com
+        penpot_smtp_default_from: penpot@example.com
+      ansible.builtin.include_tasks: "{{ penpot_role }}/tasks/validate_config.yml"
+
+    - name: Accept a lower-case host name in the SSRF allowlist
+      vars:
+        penpot_ssrf_allowed_hosts_custom: [idp.example.com]
+      ansible.builtin.include_tasks: "{{ penpot_role }}/tasks/validate_config.yml"
+
+    - name: Accept an assets path whose name only starts with that of a per-container directory
+      vars:
+        penpot_assets_path: /mash/penpot/backend-assets
+      ansible.builtin.include_tasks: "{{ penpot_role }}/tasks/validate_config.yml"
+
+    - name: "Reject the invalid fixture: empty hostname"
+      vars:
+        bad: { name: "empty hostname", expect: "required configuration setting (`penpot_hostname`)" }
+        penpot_hostname: ""
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: empty uid"
+      vars:
+        bad: { name: "empty uid", expect: "required configuration setting (`penpot_uid`)" }
+        penpot_uid: ""
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: empty gid"
+      vars:
+        bad: { name: "empty gid", expect: "required configuration setting (`penpot_gid`)" }
+        penpot_gid: ""
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: empty secret key"
+      vars:
+        bad: { name: "empty secret key", expect: "required configuration setting (`penpot_secret_key`)" }
+        penpot_secret_key: ""
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: empty database hostname"
+      vars:
+        bad: { name: "empty database hostname", expect: "required configuration setting (`penpot_database_hostname`)" }
+        penpot_database_hostname: ""
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: empty database password"
+      vars:
+        bad: { name: "empty database password", expect: "required configuration setting (`penpot_database_password`)" }
+        penpot_database_password: ""
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: empty Valkey hostname"
+      vars:
+        bad: { name: "empty Valkey hostname", expect: "required configuration setting (`penpot_redis_hostname`)" }
+        penpot_redis_hostname: ""
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: placeholder secret key"
+      vars:
+        bad: { name: "placeholder secret key", expect: "must not be the public placeholder" }
+        penpot_secret_key: "change-this-insecure-key"
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: path prefix other than slash"
+      vars:
+        bad: { name: "path prefix other than slash", expect: "`penpot_path_prefix` (`/penpot`) must be `/`" }
+        penpot_path_prefix: "/penpot"
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: assets path inside the backend directory"
+      vars:
+        bad: { name: "assets path inside the backend directory", expect: "`penpot_assets_path` (`/mash/penpot/backend/assets/`) must not be or lie inside `/mash/penpot/backend`" }
+        penpot_assets_path: "/mash/penpot/backend/assets/"
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: admin console flag"
+      vars:
+        bad: { name: "admin console flag", expect: "must not contain `enable-admin-console`" }
+        penpot_flags_custom: ["enable-admin-console"]
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: MCP flag"
+      vars:
+        bad: { name: "MCP flag", expect: "must not contain `enable-mcp`" }
+        penpot_flags_custom: ["enable-mcp"]
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: MCP flag behind a space in one list element"
+      vars:
+        bad: { name: "MCP flag behind a space in one list element", expect: "must not contain `enable-mcp`" }
+        penpot_flags_custom: ["enable-custom-flag enable-mcp"]
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: flag both enabled and disabled"
+      vars:
+        bad: { name: "flag both enabled and disabled", expect: "contains both `enable-registration` and `disable-registration`" }
+        penpot_flags_custom: ["disable-registration"]
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: OIDC without client ID"
+      vars:
+        bad: { name: "OIDC without client ID", expect: "`penpot_oidc_client_id` must be set" }
+        penpot_oidc_enabled: true
+        penpot_oidc_client_secret: "fixture-client-secret"
+        penpot_oidc_base_uri: "https://idp.example.com/"
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: OIDC without client secret"
+      vars:
+        bad: { name: "OIDC without client secret", expect: "`penpot_oidc_client_secret` must be set" }
+        penpot_oidc_enabled: true
+        penpot_oidc_client_id: "fixture-client-id"
+        penpot_oidc_base_uri: "https://idp.example.com/"
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: OIDC without base URI"
+      vars:
+        bad: { name: "OIDC without base URI", expect: "`penpot_oidc_base_uri` must be set when" }
+        penpot_oidc_enabled: true
+        penpot_oidc_client_id: "fixture-client-id"
+        penpot_oidc_client_secret: "fixture-client-secret"
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: OIDC with the three endpoint URIs and no base URI"
+      vars:
+        bad: { name: "OIDC with the three endpoint URIs and no base URI", expect: "`penpot_oidc_base_uri` must be set when" }
+        penpot_oidc_enabled: true
+        penpot_oidc_client_id: "fixture-client-id"
+        penpot_oidc_client_secret: "fixture-client-secret"
+        penpot_oidc_auth_uri: "https://idp.example.com/authorize"
+        penpot_oidc_token_uri: "https://idp.example.com/token"
+        penpot_oidc_user_uri: "https://idp.example.com/userinfo"
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: OIDC base URI without a trailing slash"
+      vars:
+        bad: { name: "OIDC base URI without a trailing slash", expect: "`penpot_oidc_base_uri` (`https://idp.example.com/realms/example`) must end with `/`" }
+        penpot_oidc_enabled: true
+        penpot_oidc_client_id: "fixture-client-id"
+        penpot_oidc_client_secret: "fixture-client-secret"
+        penpot_oidc_base_uri: "https://idp.example.com/realms/example"
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: SSRF host with upper-case letters"
+      vars:
+        bad: { name: "SSRF host with upper-case letters", expect: "contains upper-case letters" }
+        penpot_ssrf_allowed_hosts_custom: ["Idp.example.com"]
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: SSRF host with a scheme"
+      vars:
+        bad: { name: "SSRF host with a scheme", expect: "contains a scheme or port" }
+        penpot_ssrf_allowed_hosts_custom: ["https://idp.example.com"]
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: SSRF host with a slash"
+      vars:
+        bad: { name: "SSRF host with a slash", expect: "contains a slash" }
+        penpot_ssrf_allowed_hosts_custom: ["idp.example.com/path"]
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: SSRF host with a space"
+      vars:
+        bad: { name: "SSRF host with a space", expect: "contains a space" }
+        penpot_ssrf_allowed_hosts_custom: ["idp.example.com other.example.com"]
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: SMTP without host"
+      vars:
+        bad: { name: "SMTP without host", expect: "`penpot_smtp_host` must be set" }
+        penpot_smtp_enabled: true
+        penpot_smtp_default_from: "penpot@example.com"
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: SMTP without sender address"
+      vars:
+        bad: { name: "SMTP without sender address", expect: "`penpot_smtp_default_from` must be set" }
+        penpot_smtp_enabled: true
+        penpot_smtp_host: "smtp.example.com"
+      ansible.builtin.include_tasks: reject.yml
+
+    - name: "Reject the invalid fixture: Traefik labels without hostname"
+      vars:
+        bad: { name: "Traefik labels without hostname", expect: "required configuration setting (`penpot_frontend_container_labels_traefik_hostname`)" }
+        penpot_frontend_container_labels_traefik_hostname: ""
+      ansible.builtin.include_tasks: reject.yml

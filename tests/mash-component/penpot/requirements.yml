@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: 2026 Timur Yigit
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+---
+
+- src: git+https://github.com/timyig/ansible-role-penpot.git
+  version: v2.20.0-0
+  name: penpot

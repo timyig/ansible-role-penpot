@@ -1,0 +1,69 @@
+# SPDX-FileCopyrightText: 2023 Julian-Samuel Gebühr
+# SPDX-FileCopyrightText: 2025, 2026 Suguru Hirahara
+# SPDX-FileCopyrightText: 2026 Timur Yigit
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+---
+- name: Ensure Penpot systemd services are stopped and removed
+  ansible.builtin.include_tasks: "{{ role_path }}/tasks/remove_service.yml"
+  with_items:
+    - service: "{{ penpot_frontend_identifier }}.service"
+      path: "{{ devture_systemd_docker_base_systemd_path }}/{{ penpot_frontend_identifier }}.service"
+    - service: "{{ penpot_exporter_identifier }}.service"
+      path: "{{ devture_systemd_docker_base_systemd_path }}/{{ penpot_exporter_identifier }}.service"
+    - service: "{{ penpot_backend_identifier }}.service"
+      path: "{{ devture_systemd_docker_base_systemd_path }}/{{ penpot_backend_identifier }}.service"
+
+- name: Ensure systemd is reloaded after the Penpot unit files were removed
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: Ensure Penpot container network does not exist
+  when: penpot_container_network_deletion_enabled and penpot_container_network != 'host'
+  block:
+    - name: Ensure Penpot container network does not exist via community.docker.docker_network
+      when: devture_systemd_docker_base_container_network_creation_method == 'ansible-module'
+      community.docker.docker_network:
+        name: "{{ penpot_container_network }}"
+        state: absent
+      register: penpot_network_deletion_result_ansible_module
+
+    - name: Ensure Penpot container network does not exist via ansible.builtin.command
+      when: devture_systemd_docker_base_container_network_creation_method == 'command'
+      ansible.builtin.command:
+        cmd: >-
+          {{ devture_systemd_docker_base_host_command_docker }} network rm
+          {{ penpot_container_network }}
+      register: penpot_network_deletion_result_command
+      changed_when: penpot_container_network in penpot_network_deletion_result_command.stdout
+      failed_when: penpot_network_deletion_result_command.rc != 0 and 'not found' not in penpot_network_deletion_result_command.stderr
+
+# The assets path lies inside the base path, so the base path itself is kept.
+# Only the per-container directories holding the env and labels files are removed.
+- name: Ensure Penpot support files and their directories do not exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  with_items:
+    - "{{ penpot_backend_base_path }}"
+    - "{{ penpot_exporter_base_path }}"
+    - "{{ penpot_frontend_base_path }}"
+
+- name: Check existence of the Penpot assets path
+  ansible.builtin.stat:
+    path: "{{ penpot_assets_path }}"
+  register: penpot_assets_path_stat
+
+# We just want to notify the user. Deleting data is too destructive.
+- name: Inject the message about the kept Penpot assets and database
+  when: penpot_assets_path_stat.stat.exists | bool
+  ansible.builtin.set_fact:
+    devture_playbook_runtime_messages_list: |
+      {{
+        devture_playbook_runtime_messages_list | default([])
+        +
+        [
+          "Note: As Penpot has been removed, its assets were kept in `" + penpot_assets_path + "` and its database was kept. Feel free to delete them."
+        ]
+      }}

@@ -1,0 +1,64 @@
+{#
+SPDX-FileCopyrightText: 2023 Julian-Samuel Gebühr
+SPDX-FileCopyrightText: 2024 Nikita Chernyi
+SPDX-FileCopyrightText: 2026 Suguru Hirahara
+SPDX-FileCopyrightText: 2026 Timur Yigit
+
+SPDX-License-Identifier: AGPL-3.0-or-later
+#}
+PENPOT_FLAGS={{ penpot_flags | join(' ') }}
+PENPOT_PUBLIC_URI={{ penpot_public_uri }}
+PENPOT_SECRET_KEY={{ penpot_secret_key }}
+{% if penpot_exporter_shared_key | length > 0 %}
+PENPOT_EXPORTER_SHARED_KEY={{ penpot_exporter_shared_key }}
+{% endif %}
+PENPOT_HTTP_SERVER_MAX_BODY_SIZE={{ penpot_http_server_max_body_size }}
+PENPOT_HTTP_SERVER_MAX_MULTIPART_BODY_SIZE={{ penpot_http_server_max_multipart_body_size }}
+PENPOT_DATABASE_URI={{ penpot_database_uri }}
+PENPOT_DATABASE_USERNAME={{ penpot_database_username }}
+PENPOT_DATABASE_PASSWORD={{ penpot_database_password }}
+PENPOT_REDIS_URI={{ penpot_redis_uri }}
+PENPOT_OBJECTS_STORAGE_BACKEND=fs
+PENPOT_OBJECTS_STORAGE_FS_DIRECTORY={{ penpot_backend_container_assets_path }}
+PENPOT_TELEMETRY_ENABLED={{ penpot_telemetry_enabled | to_json }}
+{% if penpot_oidc_enabled %}
+PENPOT_OIDC_CLIENT_ID={{ penpot_oidc_client_id }}
+PENPOT_OIDC_CLIENT_SECRET={{ penpot_oidc_client_secret }}
+PENPOT_OIDC_BASE_URI={{ penpot_oidc_base_uri }}
+{% if penpot_oidc_auth_uri | length > 0 %}
+PENPOT_OIDC_AUTH_URI={{ penpot_oidc_auth_uri }}
+{% endif %}
+{% if penpot_oidc_token_uri | length > 0 %}
+PENPOT_OIDC_TOKEN_URI={{ penpot_oidc_token_uri }}
+{% endif %}
+{% if penpot_oidc_user_uri | length > 0 %}
+PENPOT_OIDC_USER_URI={{ penpot_oidc_user_uri }}
+{% endif %}
+{% if penpot_oidc_jwks_uri | length > 0 %}
+PENPOT_OIDC_JWKS_URI={{ penpot_oidc_jwks_uri }}
+{% endif %}
+{% if penpot_oidc_scopes | length > 0 %}
+PENPOT_OIDC_SCOPES={{ penpot_oidc_scopes | join(' ') }}
+{% endif %}
+{% endif %}
+{% if penpot_ssrf_allowed_hosts | length > 0 %}
+PENPOT_SSRF_ALLOWED_HOSTS={{ penpot_ssrf_allowed_hosts | join(' ') }}
+{% endif %}
+{% if penpot_smtp_enabled %}
+PENPOT_SMTP_HOST={{ penpot_smtp_host }}
+PENPOT_SMTP_PORT={{ penpot_smtp_port }}
+{% if penpot_smtp_username | length > 0 %}
+PENPOT_SMTP_USERNAME={{ penpot_smtp_username }}
+{% endif %}
+{% if penpot_smtp_password | length > 0 %}
+PENPOT_SMTP_PASSWORD={{ penpot_smtp_password }}
+{% endif %}
+PENPOT_SMTP_TLS={{ penpot_smtp_tls | to_json }}
+PENPOT_SMTP_SSL={{ penpot_smtp_ssl | to_json }}
+PENPOT_SMTP_DEFAULT_FROM={{ penpot_smtp_default_from }}
+PENPOT_SMTP_DEFAULT_REPLY_TO={{ penpot_smtp_default_reply_to }}
+{% endif %}
+{% if penpot_backend_java_opts | length > 0 %}
+JAVA_OPTS={{ penpot_backend_java_opts }}
+{% endif %}
+{{ penpot_backend_environment_variables_additional_variables }}

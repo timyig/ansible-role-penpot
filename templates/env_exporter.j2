@@ -1,0 +1,18 @@
+{#
+SPDX-FileCopyrightText: 2023 Julian-Samuel Gebühr
+SPDX-FileCopyrightText: 2024 Nikita Chernyi
+SPDX-FileCopyrightText: 2026 Suguru Hirahara
+SPDX-FileCopyrightText: 2026 Timur Yigit
+
+SPDX-License-Identifier: AGPL-3.0-or-later
+#}
+PENPOT_FLAGS={{ penpot_flags | join(' ') }}
+PENPOT_PUBLIC_URI={{ penpot_public_uri }}
+PENPOT_INTERNAL_URI={{ penpot_exporter_internal_uri }}
+PENPOT_REDIS_URI={{ penpot_redis_uri }}
+{% if penpot_exporter_shared_key | length > 0 %}
+PENPOT_EXPORTER_SHARED_KEY={{ penpot_exporter_shared_key }}
+{% else %}
+PENPOT_SECRET_KEY={{ penpot_secret_key }}
+{% endif %}
+{{ penpot_exporter_environment_variables_additional_variables }}

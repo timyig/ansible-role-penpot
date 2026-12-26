@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: 2026 Slavi Pantaleev
+# SPDX-FileCopyrightText: 2026 Timur Yigit
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+---
+# Determines whether the currently running Penpot containers are stale,
+# i.e. they were created from an older version of their configuration (env file, labels, systemd units) or from an older image.
+#
+# A container's configuration is frozen at creation time, so changes to these files only take effect after a restart.
+# If a previous run changed them but did not manage to restart the services (e.g. because it failed midway),
+# subsequent runs would not see any changes and would never restart the services on their own.
+#
+# Penpot runs 3 containers (backend, exporter and frontend). Each one is checked against its own files and image.
+#
+# Sets `penpot_container_stale` (bool): whether any of the Penpot containers is stale.
+
+- name: Reset the Penpot container staleness result
+  ansible.builtin.set_fact:
+    penpot_container_stale: false
+
+- name: Determine whether each Penpot container is stale
+  ansible.builtin.include_tasks: "{{ role_path }}/tasks/util/determine_container_staleness_container.yml"
+  vars:
+    penpot_container_staleness_identifier: "{{ penpot_container_staleness_current.identifier }}"
+    penpot_container_staleness_image: "{{ penpot_container_staleness_current.image }}"
+    penpot_container_staleness_files: "{{ penpot_container_staleness_current.files }}"
+  loop_control:
+    loop_var: penpot_container_staleness_current
+    label: "{{ penpot_container_staleness_current.identifier }}"
+  loop:
+    - identifier: "{{ penpot_backend_identifier }}"
+      image: "{{ penpot_backend_container_image }}"
+      files:
+        - "{{ penpot_backend_base_path }}/env"
+        - "{{ devture_systemd_docker_base_systemd_path }}/{{ penpot_backend_identifier }}.service"
+    - identifier: "{{ penpot_exporter_identifier }}"
+      image: "{{ penpot_exporter_container_image }}"
+      files:
+        - "{{ penpot_exporter_base_path }}/env"
+        - "{{ devture_systemd_docker_base_systemd_path }}/{{ penpot_exporter_identifier }}.service"
+    - identifier: "{{ penpot_frontend_identifier }}"
+      image: "{{ penpot_frontend_container_image }}"
+      files:
+        - "{{ penpot_frontend_base_path }}/env"
+        - "{{ penpot_frontend_base_path }}/labels"
+        - "{{ devture_systemd_docker_base_systemd_path }}/{{ penpot_frontend_identifier }}.service"

@@ -1,0 +1,39 @@
+# SPDX-FileCopyrightText: 2023 Julian-Samuel Gebühr
+# SPDX-FileCopyrightText: 2023 Slavi Pantaleev
+# SPDX-FileCopyrightText: 2025 Suguru Hirahara
+# SPDX-FileCopyrightText: 2026 Timur Yigit
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+---
+
+# The role enables itself by default. It stays disabled, unless enabled in your inventory.
+penpot_enabled: false
+
+penpot_identifier: "{{ mash_playbook_service_identifier_prefix }}penpot"
+
+penpot_base_path: "{{ mash_playbook_base_path }}/{{ mash_playbook_service_base_directory_name_prefix }}penpot"
+
+penpot_uid: "{{ mash_playbook_uid }}"
+penpot_gid: "{{ mash_playbook_gid }}"
+
+penpot_secret_key: "{{ (mash_playbook_generic_secret_key + ':s.penpot') | hash('sha512') }}"
+penpot_exporter_shared_key: "{{ (mash_playbook_generic_secret_key + ':exp.penpot') | hash('sha512') | to_uuid }}"
+
+penpot_backend_systemd_required_services_list_auto: |
+  {{
+    ([postgres_identifier ~ '.service'] if postgres_enabled | default(false) and penpot_database_hostname == postgres_connection_hostname else [])
+  }}
+
+penpot_backend_container_additional_networks_auto: |
+  {{
+    ([postgres_container_network] if postgres_enabled | default(false) and penpot_database_hostname == postgres_connection_hostname and penpot_backend_container_network != postgres_container_network else [])
+  }}
+
+penpot_frontend_container_additional_networks_auto: |
+  {{
+    ([mash_playbook_reverse_proxyable_services_additional_network] if mash_playbook_reverse_proxyable_services_additional_network else [])
+  }}
+
+penpot_frontend_container_labels_traefik_enabled: "{{ mash_playbook_traefik_labels_enabled }}"
+penpot_frontend_container_labels_traefik_docker_network: "{{ mash_playbook_reverse_proxyable_services_additional_network }}"
